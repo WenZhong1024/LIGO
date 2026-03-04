@@ -79,7 +79,7 @@ class ImuProcess
 
   state_output state_LI_Init;
   MD(12, 12) state_cov = MD(12, 12)::Identity();
-  int    lidar_type;
+  int    lidar_type;// unused
   V3D    gravity_;
   bool   imu_en;
   V3D    mean_acc;

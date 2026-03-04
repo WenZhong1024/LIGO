@@ -65,7 +65,8 @@ find_package(GTSAM REQUIRED QUIET)
 find_package(PCL 1.8 REQUIRED)
 find_package(Ceres REQUIRED)
 find_package(Sophus REQUIRED)
-
+message(STATUS "Sophus_INCLUDE_DIRS: ${Sophus_INCLUDE_DIRS}")
+message(STATUS "Sophus_LIBRARIES: ${Sophus_LIBRARIES}")
 message(Eigen: ${EIGEN3_INCLUDE_DIR})
 
 include_directories(

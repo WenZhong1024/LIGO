@@ -106,8 +106,8 @@ extern shared_ptr<ImuProcess> p_imu;
 extern shared_ptr<GNSSProcess> p_gnss;
 extern shared_ptr<NMEAProcess> p_nmea;
 extern bool is_first_frame;
-extern bool dyn_filter;
-extern double dyn_filter_resolution;
+//extern bool dyn_filter;
+//extern double dyn_filter_resolution;
 
 extern std::string gnss_ephem_topic, gnss_glo_ephem_topic, gnss_meas_topic, gnss_iono_params_topic;
 extern std::string gt_fname, ephem_fname, ppp_fname;
@@ -120,22 +120,23 @@ extern bool time_diff_valid, is_first_gnss, is_first_nmea;
 extern double latest_gnss_time, next_pulse_time, last_nmea_time; 
 extern double time_diff_gnss_local, time_diff_nmea_local;
 extern bool gnss_local_online_sync, nolidar; 
-extern double li_init_gyr_cov, li_init_acc_cov, lidar_time_inte, first_imu_time;
-extern int orig_odom_freq;
-extern double online_refine_time; //unit: s
+extern double lidar_time_inte, first_imu_time;
 extern bool GNSS_ENABLE;
 extern bool NMEA_ENABLE;
-extern double time_update_last, time_current, time_predict_last_const, t_last;
-extern Eigen::Matrix3d Rot_gnss_init;
+extern double time_update_last, time_current, time_predict_last_const;//t_last;
+//extern Eigen::Matrix3d Rot_gnss_init;
 
 extern MeasureGroup Measures;
+
+extern double time_diff_lidar_to_imu, timediff_lidar_wrt_imu;
+extern bool time_sync_en;
 
 extern std::vector<Eigen::Vector3d> est_poses;
 extern std::vector<Eigen::Vector3d> local_poses;
 extern std::vector<Eigen::Matrix3d> local_rots;
 extern std::vector<double> time_frame;
 
-extern ofstream fout_out, fout_rtk, fout_global, fout_ppp;
+extern ofstream fout_extrinsic, fout_odom, fout_out, fout_rtk, fout_global, fout_ppp;
 void readParameters(ros::NodeHandle &n);
 void open_file();
 Eigen::Matrix<double, 3, 1> SO3ToEuler(const SO3 &orient);

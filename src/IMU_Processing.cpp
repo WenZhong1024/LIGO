@@ -88,7 +88,7 @@ void ImuProcess::Reset()
   time_last_scan = 0.0;
 }
 
-void ImuProcess::Set_init(Eigen::Vector3d &tmp_gravity, Eigen::Matrix3d &rot)
+void ImuProcess::Set_init(Eigen::Vector3d &tmp_gravity, Eigen::Matrix3d &rot)// gravity align est --> inference
 {
   /** 1. initializing the gravity, gyro bias, acc and gyro covariance
    ** 2. normalize the acceleration measurenments to unit gravity **/
@@ -97,10 +97,10 @@ void ImuProcess::Set_init(Eigen::Vector3d &tmp_gravity, Eigen::Matrix3d &rot)
   hat_grav << 0.0, gravity_(2), -gravity_(1),
               -gravity_(2), 0.0, gravity_(0),
               gravity_(1), -gravity_(0), 0.0;
-  double align_norm = (hat_grav * tmp_gravity).norm() / gravity_.norm() / tmp_gravity.norm();
+  double align_norm = (hat_grav * tmp_gravity).norm() / gravity_.norm() / tmp_gravity.norm();// sinθ
   double align_cos = gravity_.transpose() * tmp_gravity;
-  align_cos = align_cos / gravity_.norm() / tmp_gravity.norm();
-  if (align_norm < 1e-6)
+  align_cos = align_cos / gravity_.norm() / tmp_gravity.norm();// cosθ
+  if (align_norm < 1e-6)// 退化情况处理
   {
     if (align_cos > 1e-6)
     {
@@ -113,13 +113,13 @@ void ImuProcess::Set_init(Eigen::Vector3d &tmp_gravity, Eigen::Matrix3d &rot)
   }
   else
   {
-    V3D align_angle = hat_grav * tmp_gravity / (hat_grav * tmp_gravity).norm() * acos(align_cos); 
+    V3D align_angle = hat_grav * tmp_gravity / (hat_grav * tmp_gravity).norm() * acos(align_cos); // 旋转向量
     rot = Exp(align_angle(0), align_angle(1), align_angle(2));
     rot = Eigen::Quaterniond(rot).normalized().toRotationMatrix();
   }
 }
 
-void ImuProcess::IMU_init(const MeasureGroup &meas, int &N)
+void ImuProcess::IMU_init(const MeasureGroup &meas, int &N)// mean_acc mean_gyr
 {
   /** 1. initializing the gravity, gyro bias, acc and gyro covariance
    ** 2. normalize the acceleration measurenments to unit gravity **/
@@ -215,13 +215,13 @@ void ImuProcess::Forward_propagation_without_imu(const MeasureGroup &meas, Point
     }
 }
 
-void ImuProcess::Process(const MeasureGroup &meas, PointCloudXYZI::Ptr cur_pcl_un_)
+void ImuProcess::Process(const MeasureGroup &meas, PointCloudXYZI::Ptr cur_pcl_un_)// no undistort
 {  
   if (imu_en)
   {
     if(meas.imu.empty())  return;
 
-    if (imu_need_init_)
+    if (imu_need_init_)// mean_acc mean_gyr
     {
       {
         /// The very first lidar frame
@@ -229,7 +229,7 @@ void ImuProcess::Process(const MeasureGroup &meas, PointCloudXYZI::Ptr cur_pcl_u
 
         imu_need_init_ = true;
 
-        if (init_iter_num > MAX_INI_COUNT)
+        if (init_iter_num > MAX_INI_COUNT)// more than 100 imu_meas to compute mean_acc
         {
           ROS_INFO("IMU Initializing: %.1f %%", 100.0);
           imu_need_init_ = false;
@@ -239,7 +239,7 @@ void ImuProcess::Process(const MeasureGroup &meas, PointCloudXYZI::Ptr cur_pcl_u
       }
       return;
     }
-    if (!after_imu_init_) after_imu_init_ = true;
+    if (!after_imu_init_) after_imu_init_ = true;// gravity align
     *cur_pcl_un_ = *(meas.lidar);
     return;
   }

@@ -51,11 +51,8 @@
 #include <opencv2/opencv.hpp>
 #include "chi-square.h"
 // #include <ros/console.h>
+#include <iomanip>
 
-
-#define PUBFRAME_PERIOD     (20)
-
-const float MOV_THRESHOLD = 1.5f;
 
 string root_dir = ROOT_DIR;
 
@@ -71,9 +68,11 @@ bool  flg_reset = false, flg_exit = false;
 
 //surf feature in map
 PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
-PointCloudXYZI::Ptr feats_down_body_space(new PointCloudXYZI());
+//PointCloudXYZI::Ptr feats_down_body_space(new PointCloudXYZI());
 PointCloudXYZI::Ptr init_feats_world(new PointCloudXYZI());
-std::deque<PointCloudXYZI::Ptr> depth_feats_world;
+//std::deque<PointCloudXYZI::Ptr> depth_feats_world;
+//PointCloudXYZI::Ptr pcl_wait_pub(new PointCloudXYZI(500000, 1));
+PointCloudXYZI::Ptr pcl_wait_save(new PointCloudXYZI());
 pcl::VoxelGrid<PointType> downSizeFilterSurf;
 
 V3D euler_cur;
@@ -107,75 +106,70 @@ void MapIncremental() {
     int cur_pts = feats_down_world->size();
     points_to_add.reserve(cur_pts);
     
-    for (size_t i = 0; i < cur_pts; ++i) {
+    for (size_t i = 0; i < cur_pts; ++i) {// if need add to map
         /* decide if need add to map */
         PointType &point_world = feats_down_world->points[i];
-        if (!Nearest_Points[i].empty()) {
+        if (!Nearest_Points[i].empty()) 
+        {
             const PointVector &points_near = Nearest_Points[i];
 
-            Eigen::Vector3f center =
-                ((point_world.getVector3fMap() / filter_size_map_min).array().floor() + 0.5) * filter_size_map_min;
+            Eigen::Vector3f center = ((point_world.getVector3fMap() / filter_size_map_min).array().floor() + 0.5) * filter_size_map_min;
             bool need_add = true;
-            for (int readd_i = 0; readd_i < points_near.size(); readd_i++) {
+            for (int readd_i = 0; readd_i < points_near.size(); readd_i++) 
+            {// check if too close to map points
                 Eigen::Vector3f dis_2_center = points_near[readd_i].getVector3fMap() - center;
                 if (fabs(dis_2_center.x()) < 0.5 * filter_size_map_min &&
                     fabs(dis_2_center.y()) < 0.5 * filter_size_map_min &&
-                    fabs(dis_2_center.z()) < 0.5 * filter_size_map_min) {
+                    fabs(dis_2_center.z()) < 0.5 * filter_size_map_min) 
+                {
                     need_add = false;
                     break;
                 }
             }
-            if (need_add) {
+            if (need_add) 
+            {
                 points_to_add.emplace_back(point_world);
             }
-        } else {
+        } 
+        else 
+        {
             points_to_add.emplace_back(point_world);
         }
     }
     ivox_->AddPoints(points_to_add);
 }
 
-void publish_init_map(const ros::Publisher & pubLaserCloudFullRes)
+void publish_init_map(const ros::Publisher & pubLaserCloudFull)
 {
-    int size_init_map = init_feats_world->size();
-
     sensor_msgs::PointCloud2 laserCloudmsg;
                 
     pcl::toROSMsg(*init_feats_world, laserCloudmsg);
         
     laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
     laserCloudmsg.header.frame_id = "camera_init";
-    pubLaserCloudFullRes.publish(laserCloudmsg);
+    pubLaserCloudFull.publish(laserCloudmsg);
 }
 
-PointCloudXYZI::Ptr pcl_wait_pub(new PointCloudXYZI(500000, 1));
-PointCloudXYZI::Ptr pcl_wait_save(new PointCloudXYZI());
-void publish_frame_world(const ros::Publisher & pubLaserCloudFullRes)
+void publish_frame_world(const ros::Publisher & pubLaserCloudFull)
 {
     if (scan_pub_en)
     {
-        PointCloudXYZI::Ptr laserCloudFullRes(feats_down_body); // (points_num); // 
-        int size = laserCloudFullRes->points.size();
-
-        PointCloudXYZI::Ptr   laserCloudWorld(new PointCloudXYZI(size, 1));
+        int size = feats_down_world->size();
+        PointCloudXYZI::Ptr laserCloudWorld(new PointCloudXYZI(size, 1));
         
         for (int i = 0; i < size; i++)
         {
-            // if (i % 3 == 0)
-            {
-            laserCloudWorld->points[i].x = feats_down_world->points[i].x; // updatedmap[i / 3](0); // 
-            laserCloudWorld->points[i].y = feats_down_world->points[i].y; // updatedmap[i / 3](1); // 
-            laserCloudWorld->points[i].z = feats_down_world->points[i].z; // updatedmap[i / 3](2); // 
-            laserCloudWorld->points[i].intensity = feats_down_world->points[i].intensity; // feats_down_world->points[i].y; // updatedmap[i / 3](2); //feats_down_world->points[i].z; // 
-            }
+            laserCloudWorld->points[i].x = feats_down_world->points[i].x;
+            laserCloudWorld->points[i].y = feats_down_world->points[i].y;
+            laserCloudWorld->points[i].z = feats_down_world->points[i].z;
+            laserCloudWorld->points[i].intensity = feats_down_world->points[i].intensity;
         }
         sensor_msgs::PointCloud2 laserCloudmsg;
         pcl::toROSMsg(*laserCloudWorld, laserCloudmsg);
         
-        laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time); // (map_time); // 
+        laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
         laserCloudmsg.header.frame_id = "camera_init";
-        pubLaserCloudFullRes.publish(laserCloudmsg);
-        // publish_count -= PUBFRAME_PERIOD;
+        pubLaserCloudFull.publish(laserCloudmsg);
     }
     
     /**************** save map ****************/
@@ -183,15 +177,15 @@ void publish_frame_world(const ros::Publisher & pubLaserCloudFullRes)
     /* 2. noted that pcd save will influence the real-time performences **/
     if (pcd_save_en)
     {
-        int size = points_num; // feats_down_world->points.size();
-        PointCloudXYZI::Ptr   laserCloudWorld(new PointCloudXYZI(size, 1));
+        int size = feats_down_world->size();
+        PointCloudXYZI::Ptr laserCloudWorld(new PointCloudXYZI(size, 1));
 
         for (int i = 0; i < size; i++)
         {
-            laserCloudWorld->points[i].x = feats_down_world->points[i].x; // updatedmap[i](0); //
-            laserCloudWorld->points[i].y = feats_down_world->points[i].y; // updatedmap[i](1); //
-            laserCloudWorld->points[i].z = feats_down_world->points[i].z; // updatedmap[i](2); //
-            laserCloudWorld->points[i].intensity = feats_down_world->points[i].intensity; // updatedmap[i](2); //
+            laserCloudWorld->points[i].x = feats_down_world->points[i].x;
+            laserCloudWorld->points[i].y = feats_down_world->points[i].y;
+            laserCloudWorld->points[i].z = feats_down_world->points[i].z;
+            laserCloudWorld->points[i].intensity = feats_down_world->points[i].intensity;
         }
 
         *pcl_wait_save += *laserCloudWorld;
@@ -203,7 +197,7 @@ void publish_frame_world(const ros::Publisher & pubLaserCloudFullRes)
             pcd_index ++;
             string all_points_dir(string(string(ROOT_DIR) + "PCD/scans_") + to_string(pcd_index) + string(".pcd"));
             pcl::PCDWriter pcd_writer;
-            cout << "current scan saved to /PCD/" << all_points_dir << endl;
+            std::cout << "current scan saved to /PCD/" << all_points_dir << std::endl;
             pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
             pcl_wait_save->clear();
             scan_wait_num = 0;
@@ -213,7 +207,7 @@ void publish_frame_world(const ros::Publisher & pubLaserCloudFullRes)
 
 void publish_frame_body(const ros::Publisher & pubLaserCloudFull_body)
 {
-    int size = feats_undistort->points.size();
+    int size = feats_undistort->size();
     PointCloudXYZI::Ptr laserCloudIMUBody(new PointCloudXYZI(size, 1));
 
     for (int i = 0; i < size; i++)
@@ -233,14 +227,14 @@ template<typename T>
 void set_posestamp(T & out)
 {
     {
-        out.position.x = kf_output.x_.pos(0);
-        out.position.y = kf_output.x_.pos(1);
-        out.position.z = kf_output.x_.pos(2);
+        out.pose.position.x = kf_output.x_.pos(0);
+        out.pose.position.y = kf_output.x_.pos(1);
+        out.pose.position.z = kf_output.x_.pos(2);
         Eigen::Quaterniond q(kf_output.x_.rot);
-        out.orientation.x = q.coeffs()[0];
-        out.orientation.y = q.coeffs()[1];
-        out.orientation.z = q.coeffs()[2];
-        out.orientation.w = q.coeffs()[3];
+        out.pose.orientation.x = q.coeffs()[0];
+        out.pose.orientation.y = q.coeffs()[1];
+        out.pose.orientation.z = q.coeffs()[2];
+        out.pose.orientation.w = q.coeffs()[3];
     }
 }
 
@@ -250,13 +244,13 @@ void publish_odometry(const ros::Publisher & pubOdomAftMapped)
     odomAftMapped.child_frame_id = "aft_mapped";
     if (publish_odometry_without_downsample)
     {
-        odomAftMapped.header.stamp = ros::Time().fromSec(time_current);
+        odomAftMapped.header.stamp = ros::Time().fromSec(time_current);// point sample time 
     }
     else
     {
         odomAftMapped.header.stamp = ros::Time().fromSec(lidar_end_time);
     }
-    set_posestamp(odomAftMapped.pose.pose);
+    set_posestamp(odomAftMapped.pose);
     
     pubOdomAftMapped.publish(odomAftMapped);
 
@@ -276,13 +270,13 @@ void publish_odometry(const ros::Publisher & pubOdomAftMapped)
 
 void publish_path(const ros::Publisher pubPath)
 {
-    set_posestamp(msg_body_pose.pose);
-    // msg_body_pose.header.stamp = ros::Time::now();
+    set_posestamp(msg_body_pose);
     msg_body_pose.header.stamp = ros::Time().fromSec(lidar_end_time);
     msg_body_pose.header.frame_id = "camera_init";
     static int jjj = 0;
     jjj++;
-    // if (jjj % 2 == 0) // if path is too large, the rvis will crash
+    /*** if path is too large, the rvis will crash ***/
+    if (jjj % 10 == 0)
     {
         path.poses.emplace_back(msg_body_pose);
         pubPath.publish(path);
@@ -296,61 +290,61 @@ int main(int argc, char** argv)
     ros::AsyncSpinner spinner(0);
     spinner.start();
     readParameters(nh);
-    cout<<"lidar_type: "<<lidar_type<<endl;
+
+    std::cout << std::fixed << std::setprecision(6);
+    std::cout <<"lidar_type: "<< lidar_type << std::endl;
+
     ivox_ = std::make_shared<IVoxType>(ivox_options_);
-    ivox_last_ = std::make_shared<IVoxType>(ivox_options_); //(*ivox_);
+    ivox_last_ = std::make_shared<IVoxType>(ivox_options_);
     
+    p_imu->lidar_type = p_pre->lidar_type = lidar_type;
+    p_imu->imu_en = imu_en;
+
     path.header.stamp    = ros::Time().fromSec(lidar_end_time);
     path.header.frame_id ="camera_init";
 
     /*** variables definition for counting ***/
     int frame_num = 0;
-    double aver_time_consu = 0, aver_time_icp = 0, aver_time_match = 0, aver_time_incre = 0, aver_time_solve = 0, aver_time_propag = 0;
+    double aver_time_consu = 0;
 
     memset(point_selected_surf, true, sizeof(point_selected_surf));
     downSizeFilterSurf.setLeafSize(filter_size_surf_min, filter_size_surf_min, filter_size_surf_min);
-    {
-        Lidar_T_wrt_IMU<<VEC_FROM_ARRAY(extrinT);
-        Lidar_R_wrt_IMU<<MAT_FROM_ARRAY(extrinR);
-    }
+    
+    Lidar_T_wrt_IMU<<VEC_FROM_ARRAY(extrinT);
+    Lidar_R_wrt_IMU<<MAT_FROM_ARRAY(extrinR);
 
-    p_imu->lidar_type = p_pre->lidar_type = lidar_type;
-    p_imu->imu_en = imu_en;
     if (GNSS_ENABLE)
     {
-        std::copy(default_gnss_iono_params.begin(), default_gnss_iono_params.end(), 
-            std::back_inserter(p_gnss->p_assign->latest_gnss_iono_params));
-        p_gnss->Tex_imu_r << VEC_FROM_ARRAY(extrinT_gnss);
-        p_gnss->gnss_ready = false; // gnss_quick_init; // edit
-        p_gnss->nolidar = nolidar; // edit
-        p_gnss->pre_integration->setnoise();
-
         if (p_gnss->p_assign->ephem_from_rinex)
         {
-            p_gnss->p_assign->Ephemfromrinex(LOCAL_FILE_DIR(ephem_fname));
+            p_gnss->p_assign->Ephemfromrinex(LOCAL_FILE_DIR(ephem_fname));//精密星历
         }
+        std::copy(default_gnss_iono_params.begin(), default_gnss_iono_params.end(), std::back_inserter(p_gnss->p_assign->latest_gnss_iono_params));
+        p_gnss->Tex_imu_r << VEC_FROM_ARRAY(extrinT_gnss);
+        p_gnss->gnss_ready = false;
+        p_gnss->nolidar = nolidar;
+        p_gnss->pre_integration->setnoise();
+        kf_output.init_dyn_share_modified_3h(get_f_output, df_dx_output, h_model_output, h_model_IMU_output, h_model_GNSS_output);
     }
     else if (NMEA_ENABLE)
     {
         p_nmea->Tex_imu_r << VEC_FROM_ARRAY(extrinT_gnss);
         p_nmea->Rex_imu_r << MAT_FROM_ARRAY(extrinR_gnss);
-        p_nmea->nmea_ready = false; // gnss_quick_init; // edit
-        p_nmea->nolidar = nolidar; // edit
+        p_nmea->nmea_ready = false;
+        p_nmea->nolidar = nolidar;
         p_nmea->pre_integration->setnoise();
-    }
-    if (NMEA_ENABLE)
-    {
         kf_output.init_dyn_share_modified_3h(get_f_output, df_dx_output, h_model_output, h_model_IMU_output, h_model_NMEA_output);
     }
     else
     {
-        kf_output.init_dyn_share_modified_3h(get_f_output, df_dx_output, h_model_output, h_model_IMU_output, h_model_GNSS_output);
+        kf_output.init_dyn_share_modified_2h(get_f_output, df_dx_output, h_model_output, h_model_IMU_output);
     }
-    Eigen::Matrix<double, 24, 24> P_init_output; // = MD(24, 24)::Identity() * 0.01;
+    
+    Eigen::Matrix<double, 24, 24> P_init_output;
     reset_cov_output(P_init_output);
-    kf_output.change_P(P_init_output);
-    Eigen::Matrix<double, 24, 24> Q_output = process_noise_cov_output();
-    open_file();
+    kf_output.change_P(P_init_output);//状态协方差
+    Eigen::Matrix<double, 24, 24> Q_output = process_noise_cov_output();//过程噪声协方差
+    open_file();//记录多种定位结果
 
     /*** ROS subscribe initialization ***/
     ros::Subscriber sub_pcl = p_pre->lidar_type == AVIA ? \
@@ -361,30 +355,33 @@ int main(int argc, char** argv)
     ros::Subscriber sub_ephem, sub_glo_ephem, sub_gnss_meas, sub_gnss_iono_params, sub_nmea_meas;
     ros::Subscriber sub_gnss_time_pluse_info, sub_local_trigger_info;
     ros::Subscriber sub_rtk_pvt_info, sub_rtk_lla_info;
-    if (GNSS_ENABLE)
+
+    if (GNSS_ENABLE)// sub & rtk_gt
     {
-        sub_ephem = nh.subscribe(gnss_ephem_topic, 10000, gnss_ephem_callback);
-        sub_glo_ephem = nh.subscribe(gnss_glo_ephem_topic, 10000, gnss_glo_ephem_callback);
+        sub_ephem = nh.subscribe(gnss_ephem_topic, 10000, gnss_ephem_callback);// GPS/Galileo/BeiDou ephemeris
+        sub_glo_ephem = nh.subscribe(gnss_glo_ephem_topic, 10000, gnss_glo_ephem_callback);// GLONASS ephemeris
+        sub_gnss_iono_params = nh.subscribe(gnss_iono_params_topic, 10000, gnss_iono_params_callback);//GNSS broadcast ionospheric parameters
+
         if (p_gnss->p_assign->obs_from_rinex)
-        {
+        {//read gnss obs (e.g., pseudo range, doppler, carrier-phase) from rinex
             sub_gnss_meas = nh.subscribe("/gnss_preprocessor_node/GNSSPsrCarRov1", 200, gnss_meas_callback_urbannav);
             sub_rtk_pvt_info = nh.subscribe("/gnss_preprocessor_node/ECEFSolutionRTK", 500, rtklibOdomHandler); 
         }
-        else
+        else//get obs from rosbag
         {
-            sub_gnss_meas = nh.subscribe(gnss_meas_topic, 10000, gnss_meas_callback);
+            sub_gnss_meas = nh.subscribe(gnss_meas_topic, 10000, gnss_meas_callback);//GNSS raw measurement
             
-            sub_rtk_lla_info = nh.subscribe(rtk_lla_topic, 1000, rtk_lla_callback);
+            sub_rtk_lla_info = nh.subscribe(rtk_lla_topic, 1000, rtk_lla_callback);// /ublox_driver/receiver_lla
         }
 
         if (p_gnss->p_assign->pvt_is_gt)
-        {
-            sub_rtk_pvt_info = nh.subscribe(rtk_pvt_topic, 1000, rtk_pvt_callback);
+        {// the rtk (ground truth) is solved online and saved in /ublox_driver/receiver_pvt topic
+            sub_rtk_pvt_info = nh.subscribe(rtk_pvt_topic, 1000, rtk_pvt_callback);//gnss pvt soln msg
         }
-        else
+        else// read rtk from local file
         {
             std::vector<Eigen::Vector4d> gt_holder;
-            if (gt_file_type == LIVOX)
+            if (gt_file_type == LIVOX)//1: livox, 2: urban, 3: m2dgr
             {
                 GtfromTXT_LIVOX(LOCAL_FILE_DIR(gt_fname), gt_holder);
             }
@@ -397,7 +394,7 @@ int main(int argc, char** argv)
                 GtfromTXT_M2DGR(LOCAL_FILE_DIR(gt_fname), gt_holder);
             }
             std::cout << "check gt size:" << gt_holder.size() << std::endl;
-            if (gt_file_type == M2DGR)
+            if (gt_file_type == M2DGR)// RTK 结果（位置）统一整理成以“首帧为原点的 ENU 局部坐标系”的数据结构
             {
                 for (size_t i = 0; i < gt_holder.size(); i++)
                 {
@@ -405,7 +402,7 @@ int main(int argc, char** argv)
                             p_gnss->pvt_holder, p_gnss->diff_holder, p_gnss->float_holder); // 
                 }
             }
-            else
+            else// LLA or ECEF
             {
                 for (size_t i = 0; i < gt_holder.size(); i++)
                 {
@@ -414,41 +411,24 @@ int main(int argc, char** argv)
                 }
             }
         }
-        sub_gnss_iono_params = nh.subscribe(gnss_iono_params_topic, 10000, gnss_iono_params_callback);
 
-        if (gnss_local_online_sync)
+        if (gnss_local_online_sync)//false
         {
-            sub_gnss_time_pluse_info = nh.subscribe(gnss_tp_info_topic, 100, 
-                gnss_tp_info_callback);
-            sub_local_trigger_info = nh.subscribe(local_trigger_info_topic, 100, 
-                local_trigger_info_callback);
+            sub_gnss_time_pluse_info = nh.subscribe(gnss_tp_info_topic, 100, gnss_tp_info_callback);
+            sub_local_trigger_info = nh.subscribe(local_trigger_info_topic, 100, local_trigger_info_callback);
         }
         else
         {
-            time_diff_gnss_local = gnss_local_time_diff; // 18.0
             p_gnss->inputGNSSTimeDiff(time_diff_gnss_local);
             time_diff_valid = true;
         }
     }
-    else
-    {
-        if (!NMEA_ENABLE)
-        {
-            sub_rtk_pvt_info = nh.subscribe(rtk_pvt_topic, 100, rtk_pvt_callback);
-        }
-    }
+
     #ifdef process_ppp
-    if (NMEA_ENABLE)
+    if (NMEA_ENABLE)// read rtk from local file directly
     {
         std::vector<Eigen::Vector4d> gt_holder;
-        // GtfromTXT_DJI(string("/home/joannahe/NewDisk/self-collected/gt_deg2.txt"), gt_urbannav_holder);
-        // std::vector<Eigen::Vector4d>().swap(gt_urbannav_holder);
-        // GtfromTXT(string("/home/joannahe/NewDisk/gnss-lio/urbannav/gt/UrbanNav_TST_GT_raw.txt"), gt_urbannav_holder);
-        // GtfromTXT(string("/home/joannahe/NewDisk/gnss-lio/urbannav/gt/UrbanNav_whampoa_raw.txt"), gt_urbannav_holder);
-        // GtfromTXT(string("/home/joannahe/NewDisk/gnss-lio/urbannav/gt/UrbanNav_mongkok_GT_part_raw.txt"), gt_urbannav_holder);
         // GtfromTXT(string("/home/joannahe/NewDisk/gnss-lio/urbannav/gt/UrbanNav_tunnel_GT_raw.txt"), gt_urbannav_holder);
-        // GtfromTXT_M2DGR(string("/home/joannahe/NewDisk/m2dgr/M2DGR-plus/gt/tree3x.txt"), gt_urbannav_holder);
-        // GtfromTXT_M2DGR(string("/home/joannahe/NewDisk/m2dgr/M2DGR-plus/gt/switch2_rawcut.txt"), gt_urbannav_holder);
         if (gt_file_type == LIVOX)
         {
             GtfromTXT_LIVOX(LOCAL_FILE_DIR(gt_fname), gt_holder);
@@ -461,9 +441,7 @@ int main(int argc, char** argv)
         {
             GtfromTXT_M2DGR(LOCAL_FILE_DIR(gt_fname), gt_holder);
         }
-        // GtfromTXT_M2DGR(string("/home/joannahe/NewDisk/m2dgr/M2DGR-plus/gt/parking2.txt"), gt_urbannav_holder);
-        // GtfromTXT_M2DGR(string("/home/joannahe/NewDisk/m2dgr/M2DGR-plus/gt/bridge2.txt"), gt_urbannav_holder);
-        if (gt_file_type == M2DGR)
+        if (gt_file_type == M2DGR)// RTK 结果（位置）统一整理成以“首帧为原点的 ENU 局部坐标系”的数据结构
         {
             for (size_t i = 0; i < gt_holder.size(); i++)
             {
@@ -471,7 +449,7 @@ int main(int argc, char** argv)
                         p_gnss->pvt_holder, p_gnss->diff_holder, p_gnss->float_holder); // 
             }
         }
-        else
+        else// LLA or ECEF
         {
             for (size_t i = 0; i < gt_holder.size(); i++)
             {
@@ -479,62 +457,58 @@ int main(int argc, char** argv)
                         p_gnss->pvt_holder, p_gnss->diff_holder, p_gnss->float_holder); // 
             }
         }
-    }
+    }// first_lla_pvt first_xyz_ecef_pvt
     
-    PPPfromTXT(LOCAL_FILE_DIR(ppp_fname), ppp_sol, ppp_ecef);
-    if (NMEA_ENABLE)
+    PPPfromTXT(LOCAL_FILE_DIR(ppp_fname), ppp_sol, ppp_ecef);// 把 PPP 解算结果文件解析成：时间 + 位置（ENU / ECEF）+ ECEF坐标标准差, NMEA input
+    
+    if (NMEA_ENABLE)// ppp_sol-->nmea_meas_buf
     {
-
-        first_pvt_anc = p_gnss->first_xyz_ecef_pvt;
-        first_lla_anc = p_gnss->first_lla_pvt;
+        /*sub_nmea_meas = nh.subscribe(nmea_meas_topic, 10000, nmea_meas_callback);
+        sub_nmea_meas = nh.subscribe(nmea_meas_topic, 10000, gpsHandler);
         if (p_gnss->p_assign->pvt_is_gt)
         {
             first_pvt_anc << VEC_FROM_ARRAY(ppp_anc);
             first_lla_anc = ecef2geo(first_pvt_anc);
-        }
-        // first_pvt_anc << 3959058.559396,-87615.730649,4983325.235812; //  -2152900.934855,4380649.467661,4091851.462459; // bri 
-        // -2414309.951157,5388624.811131,2403467.959772; // main2 // -2169505.899002,4385241.855870,4078231.236204; // out // 
-        first_pvt_used = ppp_ecef[0].segment<3>(1);
+        }*/
+        first_pvt_anc = p_gnss->first_xyz_ecef_pvt;// rtk
+        first_lla_anc = p_gnss->first_lla_pvt;
+
+        first_pvt_used = ppp_ecef[0].segment<3>(1);// ppp
         first_lla_used = ecef2geo(first_pvt_used);
+
         for (int i = 0; i < ppp_sol.size(); i++)
         {   
-            // Eigen::Vector3d ppp_enu = ecef2enu(p_gnss->first_lla_pvt, ppp_ecef[i].segment<3>(1) - p_gnss->first_xyz_ecef_pvt);
-            // Eigen::Vector3d ppp_enu = ecef2enu(first_lla, ppp_ecef[i].segment<3>(1) - first_pvt);
             nav_msgs::Odometry gps_odom;
             gps_odom.header.stamp = ros::Time().fromSec(ppp_sol[i][0]);
             // gps_odom->header.frame_id = "map";
-            gps_odom.pose.pose.position.x = ppp_sol[i][1]; //[1];
-            gps_odom.pose.pose.position.y = ppp_sol[i][2]; //[2];
-            gps_odom.pose.pose.position.z = ppp_sol[i][3]; //[3];
-            gps_odom.pose.covariance[0] = ppp_sol[i][4]; //[4];
-            gps_odom.pose.covariance[1] = ppp_sol[i][5]; //[4];
-            gps_odom.pose.covariance[2] = ppp_sol[i][6]; //[4];
-            nmea_meas_buf.push(nav_msgs::OdometryPtr(new nav_msgs::Odometry(gps_odom)));
+            gps_odom.pose.pose.position.x = ppp_sol[i][1];
+            gps_odom.pose.pose.position.y = ppp_sol[i][2];
+            gps_odom.pose.pose.position.z = ppp_sol[i][3];
+            gps_odom.pose.covariance[0] = ppp_sol[i][4];
+            gps_odom.pose.covariance[1] = ppp_sol[i][5];
+            gps_odom.pose.covariance[2] = ppp_sol[i][6];
+            nmea_meas_buf.push(nav_msgs::OdometryPtr(new nav_msgs::Odometry(gps_odom)));// li_initialization
         }
     }
     #endif
-    if (NMEA_ENABLE)
+
+    if (!GNSS_ENABLE && !NMEA_ENABLE)
     {
-        // sub_nmea_meas = nh.subscribe(nmea_meas_topic, 10000, nmea_meas_callback);
-        // sub_nmea_meas = nh.subscribe(nmea_meas_topic, 10000, gpsHandler);
+        sub_rtk_pvt_info = nh.subscribe(rtk_pvt_topic, 100, rtk_pvt_callback);
     }
 
-    ros::Publisher pubLaserCloudFullRes = nh.advertise<sensor_msgs::PointCloud2>
+    ros::Publisher pubLaserCloudFull = nh.advertise<sensor_msgs::PointCloud2>
             ("/cloud_registered", 1000);
-    ros::Publisher pubLaserCloudFullRes_body = nh.advertise<sensor_msgs::PointCloud2>
+    ros::Publisher pubLaserCloudFull_body = nh.advertise<sensor_msgs::PointCloud2>
             ("/cloud_registered_body", 1000);
-    ros::Publisher pubLaserCloudEffect  = nh.advertise<sensor_msgs::PointCloud2>
-            ("/cloud_effected", 1000);
+    //ros::Publisher pubLaserCloudEffect  = nh.advertise<sensor_msgs::PointCloud2>
+    //        ("/cloud_effected", 1000);
     ros::Publisher pubLaserCloudMap = nh.advertise<sensor_msgs::PointCloud2>
             ("/Laser_map", 1000);
     ros::Publisher pubOdomAftMapped = nh.advertise<nav_msgs::Odometry> 
             ("/aft_mapped_to_init", 1000);
-    ros::Publisher pubPath          = nh.advertise<nav_msgs::Path> 
+    ros::Publisher pubPath = nh.advertise<nav_msgs::Path> 
             ("/path", 1000);
-    ros::Publisher plane_pub = nh.advertise<visualization_msgs::Marker>
-            ("/planner_normal", 1000);
-    // ros::Publisher pub_gnss_lla = nh.advertise<sensor_msgs::NavSatFix>("gnss_fused_lla", 1000);
-    
 //------------------------------------------------------------------------------------------------------
     signal(SIGINT, SigHandle);
     ros::Rate loop_rate(500);
@@ -542,8 +516,8 @@ int main(int argc, char** argv)
     while (status)
     {
         if (flg_exit) break;
-        ros::spinOnce();
-        if(sync_packages(Measures, p_gnss->gnss_msg, p_nmea->nmea_msg)) 
+        //ros::spinOnce();
+        if(sync_packages(Measures, p_gnss->gnss_msg, p_nmea->nmea_msg)) // a lidar scan with corresponding imu --> Measures
         {
             if (flg_reset)
             {
@@ -572,13 +546,13 @@ int main(int argc, char** argv)
                 }
             }
 
-            if (flg_first_scan)
+            if (flg_first_scan)// first_lidar/imu_time kf_output.x_.gravity
             {
                 first_lidar_time = Measures.lidar_beg_time;
                 flg_first_scan = false;
                 if (first_imu_time < 1)
                 {
-                    first_imu_time = imu_next.header.stamp.toSec();
+                    first_imu_time = imu_next.header.stamp.toSec();// imu_next = *(imu_deque.front())
                     // printf("first imu time: %f acceleration: %f%f%f\n", first_imu_time, imu_next.linear_acceleration.x, imu_next.linear_acceleration.y, imu_next.linear_acceleration.z);
                 }
                 time_current = 0.0;
@@ -588,7 +562,7 @@ int main(int argc, char** argv)
                     // kf_output.x_.acc << VEC_FROM_ARRAY(gravity);
                     // kf_output.x_.acc *= -1; 
 
-                    if (!nolidar && !imu_deque.empty())
+                    if (!nolidar && !imu_deque.empty())// 第一次“空转”，sync_packages
                     {
                         while (Measures.lidar_beg_time > imu_next.header.stamp.toSec()) // if it is needed for the new map?
                         {
@@ -625,50 +599,55 @@ int main(int argc, char** argv)
             
             /*** downsample the feature points in a scan ***/
             p_imu->Process(Measures, feats_undistort);
-            if(space_down_sample)
+
+            if(space_down_sample)// true
             {
                 downSizeFilterSurf.setInputCloud(feats_undistort);
                 downSizeFilterSurf.filter(*feats_down_body);
-                sort(feats_down_body->points.begin(), feats_down_body->points.end(), time_list); 
+                sort(feats_down_body->points.begin(), feats_down_body->points.end(), time_list); // sort by point time
             }
             else
             {
-                feats_down_body = Measures.lidar;
+                feats_down_body = Measures.lidar;// feats_down_body = feats_undistort;没有去畸变
                 sort(feats_down_body->points.begin(), feats_down_body->points.end(), time_list); 
             }
+
             if (!nolidar)
             {
-                time_seq = time_compressing<int>(feats_down_body);
-                feats_down_size = feats_down_body->points.size();
+                time_seq = time_compressing<int>(feats_down_body);// point number at the same time point
+                feats_down_size = feats_down_body->size();
             }
             else
             {
                 time_seq.clear();
             }
          
-            if (!p_imu->after_imu_init_)
+            if (!p_imu->after_imu_init_)// kf_output.x_.rot kf_output.x_.acc
             {
                 if (!p_imu->imu_need_init_)
                 { 
                     V3D tmp_gravity;
-                    if (init_with_imu && imu_en)
+                    if (init_with_imu && imu_en)// true
                     {
-                        tmp_gravity = - p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+                        tmp_gravity = - p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;// 归一化后乘以设定模值
                     }
                     else
                     {   tmp_gravity << VEC_FROM_ARRAY(gravity_init);
                         p_imu->after_imu_init_ = true;
                     }
                     M3D rot_init;
-                    p_imu->Set_init(tmp_gravity, rot_init);
+                    p_imu->Set_init(tmp_gravity, rot_init);// gravity align ! R*g_b = g_w
                     // p_gnss->Rot_gnss_init = rot_init;  
                     kf_output.x_.rot = rot_init;
                     // kf_output.x_.rot; //.normalize();
                     kf_output.x_.acc = - rot_init.transpose() * kf_output.x_.gravity;
                 }
-                else{
-                continue;}
+                else
+                {
+                    continue;
+                }
             }
+
             /*** initialize the map ***/
             if(!init_map && !nolidar && !lose_lid)
             {
@@ -683,18 +662,18 @@ int main(int argc, char** argv)
                 {
                     init_feats_world->points.emplace_back(feats_down_world->points[i]);
                 }
-                if(init_feats_world->size() < init_map_size) 
+                if(init_feats_world->size() < init_map_size) // 100 points
                 {init_map = false;}
                 else
                 {   
-                    ivox_->AddPoints(init_feats_world->points);
+                    ivox_->AddPoints(init_feats_world->points);// local map
                     // 
-                    publish_init_map(pubLaserCloudMap); //(pubLaserCloudFullRes);
+                    publish_init_map(pubLaserCloudMap); //(pubLaserCloudFull);
                     
                     init_feats_world.reset(new PointCloudXYZI());
                     init_map = true;
                     if (GNSS_ENABLE || NMEA_ENABLE) traj_manager->ResetTrajectory(pose_graph_key_pose, pose_time_vector, LiDAR_points, points_num);
-                }
+                }// 强制清空并重新初始化轨迹相关缓存 关键帧 时间戳 特征点 特征点数量
                 continue;
             }
 
@@ -711,749 +690,371 @@ int main(int argc, char** argv)
             pimu_list.reserve(feats_down_size);
             // pbody_ext_list.reserve(feats_down_size);
                           
-            for (size_t i = 0; i < feats_down_body->size(); i++)
+            for (size_t i = 0; i < feats_down_body->size(); i++)// pbody pimu crossmat
             {
                 V3D point_this(feats_down_body->points[i].x,
                             feats_down_body->points[i].y,
                             feats_down_body->points[i].z);
-                pbody_list[i]=point_this;
+                pbody_list[i] = point_this;
                 {
                     point_this = Lidar_R_wrt_IMU * point_this + Lidar_T_wrt_IMU;
                     pimu_list[i] = point_this;
                 }
                 M3D point_crossmat;
                 point_crossmat << SKEW_SYM_MATRX(point_this);
-                crossmat_list[i]=point_crossmat;
+                crossmat_list[i] = point_crossmat;
             }
+            
             {     
                 effct_feat_num = 0;
                 /**** point by point update ****/
                 if (time_seq.size() > 0) // || (!GNSS_ENABLE && !NMEA_ENABLE) )
                 {
                     if (GNSS_ENABLE)  
-                    {p_gnss->p_assign->process_feat_num += time_seq.size();
-                    p_gnss->nolidar_cur = false;}
-                    if (NMEA_ENABLE)  
-                    {p_nmea->p_assign->process_feat_num += time_seq.size();
-                    p_nmea->nolidar_cur = false;}
-                double pcl_beg_time = Measures.lidar_beg_time;
-                idx = -1;
-                for (k = 0; k < time_seq.size(); k++)
-                {
-                    PointType &point_body  = feats_down_body->points[idx+time_seq[k]];
-
-                    time_current = point_body.curvature / 1000.0 + pcl_beg_time;
-                    if (time_current < time_predict_last_const)
-                    {
-                        continue;
-                    }
-
-                    if (is_first_frame)
-                    {
-                        if(imu_en && !imu_deque.empty())
-                        {
-                            while (time_current > imu_next.header.stamp.toSec())
-                            {
-                                imu_deque.pop_front();
-                                if (imu_deque.empty()) break;
-                                imu_last = imu_next;
-                                imu_next = *(imu_deque.front());
-                            }
-                            angvel_avr<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;
-                            acc_avr   <<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z;
-                            if (imu_deque.empty()) break;
-                        }
-                        if (GNSS_ENABLE)
-                        {
-                            // std::vector<Eigen::Vector3d>().swap(p_gnss->norm_vec_holder);
-                            p_gnss->p_assign->process_feat_num = 0;
-                            p_gnss->norm_vec_num = 0;
-                            // acc_avr_norm = acc_avr * G_m_s2 / acc_norm;
-                            // p_gnss->pre_integration->repropagate(kf_output.x_.ba, kf_output.x_.bg);
-                            // p_gnss->pre_integration->setacc0gyr0(acc_avr_norm, angvel_avr);
-                        }
-                        if (NMEA_ENABLE)
-                        {
-                            p_nmea->p_assign->process_feat_num = 0;
-                            p_nmea->norm_vec_num = 0;
-                        }
-                        is_first_frame = false;
-                        time_update_last = time_current;
-                        time_predict_last_const = time_current;
-                    }
-                    if(imu_en && !imu_deque.empty())
-                    {
-                        bool last_imu = imu_next.header.stamp.toSec() == imu_deque.front()->header.stamp.toSec();
-                        while (imu_next.header.stamp.toSec() < time_predict_last_const && !imu_deque.empty())
-                        {
-                            if (!last_imu)
-                            {
-                                imu_last = imu_next;
-                                imu_next = *(imu_deque.front());
-                                break;
-                            }
-                            else
-                            {
-                                imu_deque.pop_front();
-                                if (imu_deque.empty()) break;
-                                imu_last = imu_next;
-                                imu_next = *(imu_deque.front());
-                            }
-                            if (imu_deque.empty()) break;
-                        }
-                        bool imu_comes = time_current >= imu_next.header.stamp.toSec();
-                        while (imu_comes) 
-                        {
-                            if (!p_gnss->gnss_msg.empty() && GNSS_ENABLE)
-                            {   
-                                gnss_cur = p_gnss->gnss_msg.front();
-                                // printf("%f, %f, %f\n", time2sec(gnss_cur[0]->time), time_diff_gnss_local, time_predict_last_const);
-                                while (time2sec(gnss_cur[0]->time) - time_diff_gnss_local < time_predict_last_const)
-                                {
-                                    p_gnss->gnss_msg.pop();
-                                    if(!p_gnss->gnss_msg.empty())
-                                    {
-                                        gnss_cur = p_gnss->gnss_msg.front();
-                                    }
-                                    else
-                                    {
-                                        break;
-                                    }
-                                }
-                                if (p_gnss->gnss_msg.empty()) break;
-                                while ((imu_next.header.stamp.toSec() >= time2sec(gnss_cur[0]->time) - time_diff_gnss_local) && (time2sec(gnss_cur[0]->time) - time_diff_gnss_local >= time_predict_last_const))
-                                {
-                                    double dt = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_predict_last_const;
-                                    double dt_cov = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_update_last;
-
-                                    if (p_gnss->gnss_ready)
-                                    {
-                                        if (dt_cov > 0.0)
-                                        {
-                                            kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                        }
-                                        kf_output.predict(dt, Q_output, input_in, true, false);
-                                        // p_gnss->pre_integration->push_back(dt, kf_output.x_.acc + kf_output.x_.ba, kf_output.x_.omg + kf_output.x_.bg); // acc_avr, angvel_avr); 
-                                        // p_gnss->processIMUOutput(dt, kf_output.x_.acc, kf_output.x_.omg);
-                                        time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
-                                        time_update_last = time_predict_last_const;
-                                        p_gnss->processGNSS(gnss_cur, kf_output.x_);
-                                        p_gnss->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
-                                        // p_gnss->sqrt_lidar *= 0.002;
-                                        update_gnss = p_gnss->Evaluate(kf_output.x_);
-                                        if (!p_gnss->gnss_ready)
-                                        {
-                                            flg_reset = true;
-                                            p_gnss->gnss_msg.pop();
-                                            if(!p_gnss->gnss_msg.empty())
-                                            {
-                                                gnss_cur = p_gnss->gnss_msg.front();
-                                            }
-                                            break; // ?
-                                        }
-
-                                        if (update_gnss)
-                                        {
-                                            state_output out_state = kf_output.x_;
-                                            kf_output.update_iterated_dyn_share_GNSS();
-                                            Eigen::Vector3d pos_enu;
-                                            if (!runtime_pos_log) cout_state_to_file(pos_enu);
-                                            // sensor_msgs::NavSatFix gnss_lla_msg;
-                                            // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
-                                            // gnss_lla_msg.header.frame_id = "camera_init";
-                                            // gnss_lla_msg.latitude = pos_enu(0);
-                                            // gnss_lla_msg.longitude = pos_enu(1);
-                                            // gnss_lla_msg.altitude = pos_enu(2);
-                                            // pub_gnss_lla.publish(gnss_lla_msg);
-                                            if ((out_state.pos - kf_output.x_.pos).norm() > 0.1 && pose_graph_key_pose.size() > 4)
-                                            {                                                
-                                                curvefitter::PoseData pose_data;
-                                                pose_data.timestamp = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
-                                                map_time = pose_data.timestamp;
-                                                pose_data.orientation = Sophus::SO3d(Eigen::Quaterniond(kf_output.x_.rot).normalized().toRotationMatrix());
-                                                pose_data.position = kf_output.x_.pos;
-                                                if (map_time > pose_graph_key_pose.back().timestamp) // + 1e-9)
-                                                {
-                                                    pose_time_vector.push_back(pose_data.timestamp);
-                                                    pose_graph_key_pose.emplace_back(pose_data);
-                                                }
-                                                else
-                                                // else if (map_time == pose_time_vector.back())
-                                                {
-                                                    pose_data.timestamp = pose_graph_key_pose.back().timestamp;
-                                                    pose_graph_key_pose.back() = pose_data;
-                                                }
-                                                // curvefitter::Trajectory<4> traj(0.1);
-                                                // std::shared_ptr<curvefitter::Trajectory<4> > Traj_ptr = std::make_shared<curvefitter::Trajectory<4> >(traj);  
-                                                traj_manager->SetTrajectory(std::make_shared<curvefitter::Trajectory<4> >(0.025));
-                                                traj_manager->FitCurve(pose_graph_key_pose[0].orientation.unit_quaternion(), pose_graph_key_pose[0].position, pose_time_vector[0], pose_time_vector.back(), pose_graph_key_pose);
-                                                updatedmap.resize(points_num);
-                                                updatedmap = traj_manager->GetUpdatedMapPoints(pose_time_vector, LiDAR_points);
-                                                ivox_last_->AddPoints(updatedmap);
-                                                ivox_->grids_map_ = ivox_last_->grids_map_;
-                                                // for (auto &t : ivox_last_->grids_map_)
-                                                // {
-                                                    // ivox_->grids_map_[t.first] = (t.second);
-                                                // }
-                                                // ivox_ = std::make_shared<IVoxType>(*ivox_last_);
-                                            }
-                                            else
-                                            {
-                                                ivox_last_->grids_map_ = ivox_->grids_map_;
-                                            }
-                                            // reset_cov_output(kf_output.P_);
-                                            traj_manager->ResetTrajectory(pose_graph_key_pose, pose_time_vector, LiDAR_points, points_num);
-                                        }
-                                    }
-                                    else
-                                    {
-                                        if (dt_cov > 0.0)
-                                        {
-                                            kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                        }
-                                        
-                                        kf_output.predict(dt, Q_output, input_in, true, false);
-
-                                        time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
-                                        time_update_last = time_predict_last_const;
-                                        state_out = kf_output.x_;
-                                        // state_out.rot = state_out.rot; //.normalized().toRotationMatrix();
-                                        // state_out.rot.normalize();
-                                        // state_out.pos = state_out.pos;
-                                        // state_out.vel = state_out.vel;
-                                        p_gnss->processGNSS(gnss_cur, state_out);
-                                        if (p_gnss->gnss_ready)
-                                        {
-                                            // printf("time gnss ready: %f \n", time_predict_last_const);
-                                            Eigen::Vector3d pos_enu;
-                                            if (!runtime_pos_log) cout_state_to_file(pos_enu);
-                                            // sensor_msgs::NavSatFix gnss_lla_msg;
-                                            // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
-                                            // gnss_lla_msg.header.frame_id = "camera_init";
-                                            // gnss_lla_msg.latitude = pos_enu(0);
-                                            // gnss_lla_msg.longitude = pos_enu(1);
-                                            // gnss_lla_msg.altitude = pos_enu(2);
-                                            // pub_gnss_lla.publish(gnss_lla_msg);
-                                        }
-                                    }
-                                    p_gnss->gnss_msg.pop();
-                                    if(!p_gnss->gnss_msg.empty())
-                                    {
-                                        gnss_cur = p_gnss->gnss_msg.front();
-                                    }
-                                    else
-                                    {
-                                        break;
-                                    }
-                                }
-                            }
-                            if (!p_nmea->nmea_msg.empty() && NMEA_ENABLE)
-                            {   
-                                nmea_cur = p_nmea->nmea_msg.front();
-                                while (nmea_cur->header.stamp.toSec() - time_diff_nmea_local < time_predict_last_const)
-                                {
-                                    p_nmea->nmea_msg.pop();
-                                    if(!p_nmea->nmea_msg.empty())
-                                    {
-                                        nmea_cur = p_nmea->nmea_msg.front();
-                                    }
-                                    else
-                                    {
-                                        break;
-                                    }
-                                }
-                                if (p_nmea->nmea_msg.empty()) break;
-                                while ((imu_next.header.stamp.toSec() >= nmea_cur->header.stamp.toSec() - time_diff_nmea_local) && (nmea_cur->header.stamp.toSec() - time_diff_nmea_local >= time_predict_last_const))
-                                {
-                                    double dt = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_predict_last_const;
-                                    double dt_cov = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_update_last;
-
-                                    if (p_nmea->nmea_ready)
-                                    {
-                                        if (dt_cov > 0.0)
-                                        {
-                                            kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                        }
-                                        kf_output.predict(dt, Q_output, input_in, true, false);
-                                        time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
-                                        time_update_last = time_predict_last_const;
-                                        p_nmea->processNMEA(nmea_cur, kf_output.x_);
-                                        p_nmea->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
-                                        // p_gnss->sqrt_lidar *= 0.002;
-                                        update_nmea = p_nmea->Evaluate(kf_output.x_);
-                                        if (!p_nmea->nmea_ready)
-                                        {
-                                            flg_reset = true;
-                                            p_nmea->nmea_msg.pop();
-                                            if(!p_nmea->nmea_msg.empty())
-                                            {
-                                                nmea_cur = p_nmea->nmea_msg.front();
-                                            }
-                                            break; // ?
-                                        }
-
-                                        if (update_nmea)
-                                        {
-                                            kf_output.update_iterated_dyn_share_NMEA();
-                                            if (!runtime_pos_log) cout_state_to_file_nmea();
-                                        }
-                                    }
-                                    else
-                                    {
-                                        if (dt_cov > 0.0)
-                                        {
-                                            kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                        }
-                                        
-                                        kf_output.predict(dt, Q_output, input_in, true, false);
-
-                                        time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
-                                        time_update_last = time_predict_last_const;
-                                        state_out = kf_output.x_;
-                                        // state_out.rot = state_out.rot; //.normalized().toRotationMatrix();
-                                        // state_out.pos = state_out.pos;
-                                        // state_out.vel = state_out.vel;
-                                        p_nmea->processNMEA(nmea_cur, state_out);
-                                    }
-                                    p_nmea->nmea_msg.pop();
-                                    if(!p_nmea->nmea_msg.empty())
-                                    {
-                                        nmea_cur = p_nmea->nmea_msg.front();
-                                    }
-                                    else
-                                    {
-                                        break;
-                                    }
-                                }
-                            }
-                            if (flg_reset)
-                            {
-                                break;
-                            }
-                            angvel_avr<<imu_next.angular_velocity.x, imu_next.angular_velocity.y, imu_next.angular_velocity.z;
-                            acc_avr   <<imu_next.linear_acceleration.x, imu_next.linear_acceleration.y, imu_next.linear_acceleration.z;
-
-                            /*** covariance update ***/
-                            double dt = imu_next.header.stamp.toSec() - time_predict_last_const;
-                            time_predict_last_const = imu_next.header.stamp.toSec(); 
-                            double dt_cov = imu_next.header.stamp.toSec() - time_update_last; 
-
-                            if (dt_cov > 0.0)
-                            {
-                                time_update_last = imu_next.header.stamp.toSec();
-
-                                kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                            }
-                            kf_output.predict(dt, Q_output, input_in, true, false);
-                            kf_output.update_iterated_dyn_share_IMU();
-                            imu_deque.pop_front();
-                            if (imu_deque.empty()) break;
-                            imu_last = imu_next;
-                            imu_next = *(imu_deque.front());
-                            imu_comes = time_current >= imu_next.header.stamp.toSec();
-                        }
-                    }
-                    if (flg_reset)
-                    {
-                        break;
-                    }
-                    if (!p_gnss->gnss_msg.empty() && GNSS_ENABLE)
-                    {
-                        gnss_cur = p_gnss->gnss_msg.front();
-                        // printf("%f, %f, %f\n", time2sec(gnss_cur[0]->time), time_diff_gnss_local, time_predict_last_const);
-                        while ( time2sec(gnss_cur[0]->time) - time_diff_gnss_local < time_predict_last_const)
-                        {
-                            p_gnss->gnss_msg.pop();
-                            if(!p_gnss->gnss_msg.empty())
-                            {
-                                gnss_cur = p_gnss->gnss_msg.front();
-                            }
-                            else
-                            {
-                                break;
-                            }
-                        }
-                        if (p_gnss->gnss_msg.empty()) break;
-                        while (time_current >= time2sec(gnss_cur[0]->time) - time_diff_gnss_local && time2sec(gnss_cur[0]->time) - time_diff_gnss_local >= time_predict_last_const)
-                        {
-                            double dt = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_predict_last_const;
-                            double dt_cov = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_update_last;
-                            // cout << "check gnss ready:" << p_gnss->gnss_ready << endl;
-                            if (p_gnss->gnss_ready)
-                            {
-                                if (dt_cov > 0.0)
-                                {
-                                    kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                }
-                                kf_output.predict(dt, Q_output, input_in, true, false);
-
-                                // p_gnss->pre_integration->push_back(dt, kf_output.x_.acc + kf_output.x_.ba, kf_output.x_.omg + kf_output.x_.bg); // acc_avr, angvel_avr); 
-                                // p_gnss->processIMUOutput(dt, kf_output.x_.acc, kf_output.x_.omg);
-
-                                time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
-                                time_update_last = time_predict_last_const;
-                                p_gnss->processGNSS(gnss_cur, kf_output.x_);
-                                p_gnss->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
-                                // p_gnss->sqrt_lidar *= 0.002;
-                                update_gnss = p_gnss->Evaluate(kf_output.x_);
-                                if (!p_gnss->gnss_ready)
-                                {
-                                    flg_reset = true;
-                                    p_gnss->gnss_msg.pop();
-                                    if(!p_gnss->gnss_msg.empty())
-                                    {
-                                        gnss_cur = p_gnss->gnss_msg.front();
-                                    }
-                                    break; // ?
-                                }
-
-                                if (update_gnss)
-                                {
-                                    state_output out_state = kf_output.x_;
-                                    kf_output.update_iterated_dyn_share_GNSS();
-                                    // reset_cov_output(kf_output.P_);
-                                    Eigen::Vector3d pos_enu;
-                                    if (!runtime_pos_log) cout_state_to_file(pos_enu);
-                                    // sensor_msgs::NavSatFix gnss_lla_msg;
-                                    // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
-                                    // gnss_lla_msg.header.frame_id = "camera_init";
-                                    // gnss_lla_msg.latitude = pos_enu(0);
-                                    // gnss_lla_msg.longitude = pos_enu(1);
-                                    // gnss_lla_msg.altitude = pos_enu(2);
-                                    // pub_gnss_lla.publish(gnss_lla_msg);
-                                    if ((out_state.pos - kf_output.x_.pos).norm() > 0.1 && pose_graph_key_pose.size() > 4)
-                                    {                                         
-                                        curvefitter::PoseData pose_data;
-                                        pose_data.timestamp = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
-                                        map_time = pose_data.timestamp;
-                                        // pose_time_vector.push_back(pose_data.timestamp);
-                                        pose_data.orientation = Sophus::SO3d(Eigen::Quaterniond(kf_output.x_.rot).normalized().toRotationMatrix());
-                                        pose_data.position = kf_output.x_.pos;
-                                        if (map_time > pose_graph_key_pose.back().timestamp) // + 1e-9)
-                                        {
-                                            pose_time_vector.push_back(pose_data.timestamp);
-                                            pose_graph_key_pose.emplace_back(pose_data);
-                                        }
-                                        else
-                                        // else if (map_time == pose_time_vector.back())
-                                        {
-                                            pose_data.timestamp = pose_graph_key_pose.back().timestamp;
-                                            pose_graph_key_pose.back() = pose_data;
-                                        }
-                                        // pose_graph_key_pose.emplace_back(pose_data);
-                                        traj_manager->SetTrajectory(std::make_shared<curvefitter::Trajectory<4> >(0.025));
-                                        traj_manager->FitCurve(pose_graph_key_pose[0].orientation.unit_quaternion(), pose_graph_key_pose[0].position, pose_time_vector[0], pose_time_vector.back(), pose_graph_key_pose);
-                                        updatedmap.resize(points_num);
-                                        updatedmap = traj_manager->GetUpdatedMapPoints(pose_time_vector, LiDAR_points);
-                                        ivox_last_->AddPoints(updatedmap);
-                                        ivox_->grids_map_ = ivox_last_->grids_map_;
-                                    }
-                                    else
-                                    {
-                                        ivox_last_->grids_map_ = ivox_->grids_map_;
-                                    }
-                                    traj_manager->ResetTrajectory(pose_graph_key_pose, pose_time_vector, LiDAR_points, points_num);
-                                }
-                            }
-                            else
-                            {
-                                if (dt_cov > 0.0)
-                                {
-                                    kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                }
-                                kf_output.predict(dt, Q_output, input_in, true, false);
-                                time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
-                                time_update_last = time_predict_last_const;
-                                state_out = kf_output.x_;
-                                // state_out.rot = state_out.rot; //.normalized().toRotationMatrix();
-                                // state_out.rot.normalize();
-                                // state_out.pos = state_out.pos;
-                                // state_out.vel = state_out.vel;
-                                p_gnss->processGNSS(gnss_cur, state_out);
-                                if (p_gnss->gnss_ready)
-                                {
-                                    // printf("time gnss ready: %f \n", time_predict_last_const);
-                                    Eigen::Vector3d pos_enu;
-                                    if (!runtime_pos_log) cout_state_to_file(pos_enu);
-                                    // sensor_msgs::NavSatFix gnss_lla_msg;
-                                    // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
-                                    // gnss_lla_msg.header.frame_id = "camera_init";
-                                    // gnss_lla_msg.latitude = pos_enu(0);
-                                    // gnss_lla_msg.longitude = pos_enu(1);
-                                    // gnss_lla_msg.altitude = pos_enu(2);
-                                    // pub_gnss_lla.publish(gnss_lla_msg);
-                                }
-                            }
-                            p_gnss->gnss_msg.pop();
-                            if(!p_gnss->gnss_msg.empty())
-                            {
-                                gnss_cur = p_gnss->gnss_msg.front();
-                            }
-                            else
-                            {
-                                break;
-                            }
-                        }
-                    }
-                    if (!p_nmea->nmea_msg.empty() && NMEA_ENABLE)
-                    {
-                        nmea_cur = p_nmea->nmea_msg.front();
-                        while ( nmea_cur->header.stamp.toSec() - time_diff_nmea_local < time_predict_last_const)
-                        {
-                            p_nmea->nmea_msg.pop();
-                            if(!p_nmea->nmea_msg.empty())
-                            {
-                                nmea_cur = p_nmea->nmea_msg.front();
-                            }
-                            else
-                            {
-                                break;
-                            }
-                        }
-                        if (p_nmea->nmea_msg.empty()) break;
-                        while (time_current >= nmea_cur->header.stamp.toSec() - time_diff_nmea_local && nmea_cur->header.stamp.toSec() - time_diff_nmea_local >= time_predict_last_const)
-                        {
-                            double dt = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_predict_last_const;
-                            double dt_cov = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_update_last;
-                            if (p_nmea->nmea_ready)
-                            {
-                                if (dt_cov > 0.0)
-                                {
-                                    kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                }
-                                kf_output.predict(dt, Q_output, input_in, true, false);
-
-                                time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
-                                time_update_last = time_predict_last_const;
-                                p_nmea->processNMEA(nmea_cur, kf_output.x_);
-                                p_nmea->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
-                                // p_gnss->sqrt_lidar *= 0.002;
-                                update_nmea = p_nmea->Evaluate(kf_output.x_);
-                                if (!p_nmea->nmea_ready)
-                                {
-                                    flg_reset = true;
-                                    p_nmea->nmea_msg.pop();
-                                    if(!p_nmea->nmea_msg.empty())
-                                    {
-                                        nmea_cur = p_nmea->nmea_msg.front();
-                                    }
-                                    break; // ?
-                                }
-
-                                if (update_nmea)
-                                {
-                                    kf_output.update_iterated_dyn_share_NMEA();
-                                    if (!runtime_pos_log) cout_state_to_file_nmea();
-                                }
-                            }
-                            else
-                            {
-                                if (dt_cov > 0.0)
-                                {
-                                    kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                }
-                                kf_output.predict(dt, Q_output, input_in, true, false);
-                                time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
-                                time_update_last = time_predict_last_const;
-                                state_out = kf_output.x_;
-                                // state_out.rot = state_out.rot; //.normalized().toRotationMatrix();
-                                // state_out.pos = state_out.pos;
-                                // state_out.vel = state_out.vel;
-                                p_nmea->processNMEA(nmea_cur, state_out);
-                            }
-                            p_nmea->nmea_msg.pop();
-                            if(!p_nmea->nmea_msg.empty())
-                            {
-                                nmea_cur = p_nmea->nmea_msg.front();
-                            }
-                            else
-                            {
-                                break;
-                            }
-                        }
-                    }
-                    if (flg_reset)
-                    {
-                        break;
-                    }
-                    double dt = time_current - time_predict_last_const;
-                    // double propag_state_start = omp_get_wtime();
-                    if(!prop_at_freq_of_imu)
-                    {
-                        double dt_cov = time_current - time_update_last;
-                        if (dt_cov > 0.0)
-                        {
-                            kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                            time_update_last = time_current;   
-                        }
-                    }
-                    // if (dt > 0.0)
-                    {
-                    kf_output.predict(dt, Q_output, input_in, true, false);
-                    time_predict_last_const = time_current;
-                    if (feats_down_size < 1)
-                    {
-                        ROS_WARN("No point, skip this scan!\n");
-                        idx += time_seq[k];
-                        continue;
-                    }
-                    if (!kf_output.update_iterated_dyn_share_modified()) 
-                    {
-                        idx = idx+time_seq[k];
-                        continue;
-                    }
-                    }
-                    // else
-                    // {
-                    //     idx = idx+time_seq[k];
-                    //     continue;
-                    // }
-                    
-                    // solve_start = omp_get_wtime();
-                        
-                    if (publish_odometry_without_downsample)
-                    {
-                        /******* Publish odometry *******/
-
-                        publish_odometry(pubOdomAftMapped);
-                        if (runtime_pos_log)
-                        {
-                            euler_cur = SO3ToEuler(kf_output.x_.rot);
-                            fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " " << kf_output.x_.pos.transpose() << " " << euler_cur.transpose() << " " << kf_output.x_.vel.transpose() \
-                            <<" "<<kf_output.x_.omg.transpose()<<" "<<kf_output.x_.acc.transpose()<<" "<<kf_output.x_.gravity.transpose()<<" "<<kf_output.x_.bg.transpose()<<" "<<kf_output.x_.ba.transpose() << endl;
-                        }
-                    }
-                    std::vector<Eigen::Vector3d> lidarpoints;
-                    for (int j = 0; j < time_seq[k]; j++)
-                    {
-                        PointType &point_body_j  = feats_down_body->points[idx+j+1];
-                        PointType &point_world_j = feats_down_world->points[idx+j+1];
-                        pointBodyToWorld(&point_body_j, &point_world_j);
-                    if (GNSS_ENABLE || NMEA_ENABLE)
-                        lidarpoints.push_back(pimu_list[idx+j+1]); // (Eigen::Vector3d(point_body_j.x, point_body_j.y, point_body_j.z));
-                    }
-                    if (GNSS_ENABLE || NMEA_ENABLE)
-                    {
-                        if (pose_graph_key_pose.empty()){
-                            traj_manager->AddGraphPose(Eigen::Quaterniond(kf_output.x_.rot).normalized(), kf_output.x_.pos, lidarpoints, time_current, pose_graph_key_pose, pose_time_vector, LiDAR_points, points_num);
-                        }else
-                        {
-                            if (time_current > pose_graph_key_pose.back().timestamp && lidarpoints.size() > 0)
-                                traj_manager->AddGraphPose(Eigen::Quaterniond(kf_output.x_.rot).normalized(), kf_output.x_.pos, lidarpoints, time_current, pose_graph_key_pose, pose_time_vector, LiDAR_points, points_num);
-                        }
-                    }
-                    idx += time_seq[k];
-                }
-                }
-                else
-                {
-                    if (GNSS_ENABLE)  p_gnss->nolidar_cur = true;
-                    if (NMEA_ENABLE)  p_nmea->nolidar_cur = true;
-                    if (!imu_deque.empty())
                     { 
-                        imu_last = imu_next;
-                        imu_next = *(imu_deque.front());
-
-                    while (imu_next.header.stamp.toSec() > time_current && ((imu_next.header.stamp.toSec() < imu_first_time + lidar_time_inte && nolidar) || (imu_next.header.stamp.toSec() < Measures.lidar_beg_time + lidar_time_inte && !nolidar)))
-                    { // >= ?
-                        if (is_first_frame)
+                        p_gnss->p_assign->process_feat_num += time_seq.size();// is_first_frame 置0
+                        p_gnss->nolidar_cur = false;
+                    }
+                    if (NMEA_ENABLE)  
+                    {
+                        p_nmea->p_assign->process_feat_num += time_seq.size();// is_first_frame 置0
+                        p_nmea->nolidar_cur = false;
+                    }
+                    double pcl_beg_time = Measures.lidar_beg_time;
+                    std::cout << "pcl_beg_time: " << pcl_beg_time << std::endl;
+                    idx = -1;
+                    for (k = 0; k < time_seq.size(); k++)
+                    {
+                        //std::cout << "time_seq: " << k << std::endl; 
+                        PointType &point_body  = feats_down_body->points[idx+time_seq[k]];
+                        time_current = point_body.curvature / 1000.0 + pcl_beg_time;// point time
+                        if (time_current < time_predict_last_const)// time_current < time_predict_last_const
                         {
-                            if (!nolidar && GNSS_ENABLE) //std::vector<Eigen::Vector3d>().swap(p_gnss->norm_vec_holder);
-                            {p_gnss->p_assign->process_feat_num = 0;
-                            p_gnss->norm_vec_num = 0;}
-                            if (!nolidar && NMEA_ENABLE) //std::vector<Eigen::Vector3d>().swap(p_gnss->norm_vec_holder);
-                            {p_nmea->p_assign->process_feat_num = 0;
-                            p_nmea->norm_vec_num = 0;}
+                            continue;
+                        }
 
-                            if (!p_gnss->gnss_msg.empty() && GNSS_ENABLE)
+                        if (is_first_frame)// angvel_avr acc_avr
+                        {
+                            //std::cout << "is_first_frame! " << std::endl; 
+                            if(imu_en && !imu_deque.empty())
                             {
-                                gnss_cur = p_gnss->gnss_msg.front();
-                                double front_gnss_ts = time2sec(gnss_cur[0]->time); // take time
-                                time_current = front_gnss_ts - time_diff_gnss_local;
-                                while (imu_next.header.stamp.toSec() < time_current) // 0.05
+                                while (time_current > imu_next.header.stamp.toSec())// /第一次“空转”，sync_packages
                                 {
-                                    ROS_WARN("throw IMU, only should happen at the beginning 2510");
                                     imu_deque.pop_front();
                                     if (imu_deque.empty()) break;
                                     imu_last = imu_next;
-                                    imu_next = *(imu_deque.front()); // could be used to initialize
+                                    imu_next = *(imu_deque.front());
                                 }
+                                angvel_avr<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;
+                                acc_avr   <<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z;
                                 if (imu_deque.empty()) break;
                             }
-                            else if (!p_nmea->nmea_msg.empty() && NMEA_ENABLE)
-                            {
-                                nmea_cur = p_nmea->nmea_msg.front();
-                                double front_nmea_ts = nmea_cur->header.stamp.toSec(); // take time
-                                time_current = front_nmea_ts - time_diff_nmea_local;
-                                while (imu_next.header.stamp.toSec() < time_current) // 0.05
-                                {
-                                    ROS_WARN("throw IMU, only should happen at the beginning 2510");
-                                    imu_deque.pop_front();
-                                    if (imu_deque.empty()) break;
-                                    imu_last = imu_next;
-                                    imu_next = *(imu_deque.front()); // could be used to initialize
-                                }
-                                if (imu_deque.empty()) break;
-                            }
-                            else
-                            {
-                                if (nolidar)
-                                {
-                                    while (imu_next.header.stamp.toSec() < imu_first_time + lidar_time_inte)
-                                    {
-                                        // meas.imu.emplace_back(imu_deque.front()); should add to initialization
-                                        imu_deque.pop_front();
-                                        if(imu_deque.empty()) break;
-                                        imu_last = imu_next;
-                                        imu_next = *(imu_deque.front()); // could be used to initialize
-                                    }
-                                    // if (imu_deque.empty()) break;
-                                }
-                                else
-                                {
-                                    while (imu_next.header.stamp.toSec() < Measures.lidar_beg_time + lidar_time_inte)
-                                    {
-                                        // meas.imu.emplace_back(imu_deque.front()); should add to initialization
-                                        imu_deque.pop_front();
-                                        if(imu_deque.empty()) break;
-                                        imu_last = imu_next;
-                                        imu_next = *(imu_deque.front());
-                                    }
-                                }
-                                break;
-                            }
-                            angvel_avr<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;
-                            if (nolidar) kf_output.x_.omg = angvel_avr;
-                                            
-                            acc_avr   <<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z;
-                            time_current = imu_next.header.stamp.toSec();
-
-                            time_update_last = time_current;
-                            time_predict_last_const = time_current;
-                            acc_avr_norm = acc_avr * G_m_s2 / acc_norm;
                             if (GNSS_ENABLE)
                             {
-                            p_gnss->pre_integration->repropagate(kf_output.x_.ba, kf_output.x_.bg);
-                            p_gnss->pre_integration->setacc0gyr0(acc_avr_norm, angvel_avr); 
+                                // std::vector<Eigen::Vector3d>().swap(p_gnss->norm_vec_holder);
+                                p_gnss->p_assign->process_feat_num = 0;
+                                p_gnss->norm_vec_num = 0;
+                                // acc_avr_norm = acc_avr * G_m_s2 / acc_norm;
+                                // p_gnss->pre_integration->repropagate(kf_output.x_.ba, kf_output.x_.bg);
+                                // p_gnss->pre_integration->setacc0gyr0(acc_avr_norm, angvel_avr);
                             }
                             if (NMEA_ENABLE)
                             {
-                            p_nmea->pre_integration->repropagate(kf_output.x_.ba, kf_output.x_.bg);
-                            p_nmea->pre_integration->setacc0gyr0(acc_avr_norm, angvel_avr); 
+                                p_nmea->p_assign->process_feat_num = 0;
+                                p_nmea->norm_vec_num = 0;
                             }
-
+                            is_first_frame = false;
+                            time_update_last = time_current;
+                            time_predict_last_const = time_current;
+                            //std::cout << "end_first_frame! " << std::endl; 
+                        }
+                        if (imu_en && !imu_deque.empty())
+                        {
+                            bool last_imu = imu_next.header.stamp.toSec() == imu_deque.front()->header.stamp.toSec();// true
+                            //std::cout << "last_imu: " << last_imu << std::endl;
+                            while (imu_next.header.stamp.toSec() < time_predict_last_const && !imu_deque.empty())// 在 IMU 队列中找到“覆盖 time_predict_last_const 的IMU测量（last / next）
                             {
-                                is_first_frame = false;
+                                if (!last_imu)
+                                {
+                                    imu_last = imu_next;
+                                    imu_next = *(imu_deque.front());
+                                    break;
+                                }
+                                else
+                                {
+                                    imu_deque.pop_front();
+                                    if (imu_deque.empty()) break;
+                                    imu_last = imu_next;
+                                    imu_next = *(imu_deque.front());
+                                }
+                                if (imu_deque.empty()) break;
+                            }
+                            bool imu_comes = time_current >= imu_next.header.stamp.toSec();
+                            //std::cout << "imu_comes: " << imu_comes << std::endl;
+                            while (imu_comes) // imu_next 在上一次预测之后但是在 time_current 之前，处理time_current之前的imu以及imu之间的gnss
+                            {
+                                //std::cout << "imu comes! " << std::endl;
+                                if (!p_gnss->gnss_msg.empty() && GNSS_ENABLE)
+                                {   
+                                    gnss_cur = p_gnss->gnss_msg.front();
+                                    // printf("%f, %f, %f\n", time2sec(gnss_cur[0]->time), time_diff_gnss_local, time_predict_last_const);
+                                    while (time2sec(gnss_cur[0]->time) - time_diff_gnss_local < time_predict_last_const)// pop out of date gnss_msg
+                                    {
+                                        p_gnss->gnss_msg.pop();
+                                        if(!p_gnss->gnss_msg.empty())
+                                        {
+                                            gnss_cur = p_gnss->gnss_msg.front();
+                                        }
+                                        else
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    if (p_gnss->gnss_msg.empty()) break;
+                                    while ((imu_next.header.stamp.toSec() >= time2sec(gnss_cur[0]->time) - time_diff_gnss_local) && (time2sec(gnss_cur[0]->time) - time_diff_gnss_local >= time_predict_last_const))
+                                    {
+                                        double dt = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_predict_last_const;
+                                        double dt_cov = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_update_last;
+
+                                        if (p_gnss->gnss_ready)// 外参初始化 processGNSS Evaluate update_iterated_dyn_share_GNSS FitCurve
+                                        {
+                                            std::cout << "time_predict_last: " << time_predict_last_const << std::endl;
+                                            std::cout << "gnss_cur: "<< time2sec(gnss_cur[0]->time) << std::endl;
+                                            std::cout << "imu_next_time: " << imu_next.header.stamp.toSec() << std::endl;
+                                            if (dt_cov > 0.0)
+                                            {
+                                                kf_output.predict(dt_cov, Q_output, input_in, false, true);// prop_cov
+                                            }
+                                            kf_output.predict(dt, Q_output, input_in, true, false);// predict_state
+                                            // p_gnss->pre_integration->push_back(dt, kf_output.x_.acc + kf_output.x_.ba, kf_output.x_.omg + kf_output.x_.bg); // acc_avr, angvel_avr); 
+                                            // p_gnss->processIMUOutput(dt, kf_output.x_.acc, kf_output.x_.omg);
+                                            time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
+                                            time_update_last = time_predict_last_const;
+                                            p_gnss->processGNSS(gnss_cur, kf_output.x_);// select + align
+                                            p_gnss->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();// Square-root Information Matrix Cholesky 分解
+                                            // p_gnss->sqrt_lidar *= 0.002;
+                                            update_gnss = p_gnss->Evaluate(kf_output.x_);
+                                            if (!p_gnss->gnss_ready)
+                                            {
+                                                flg_reset = true;
+                                                p_gnss->gnss_msg.pop();
+                                                if(!p_gnss->gnss_msg.empty())
+                                                {
+                                                    gnss_cur = p_gnss->gnss_msg.front();
+                                                }
+                                                break; // ?
+                                            }
+
+                                            if (update_gnss)
+                                            {
+                                                state_output out_state = kf_output.x_;
+                                                std::cout << "Pos before GNSS update: " << kf_output.x_.pos << std::endl;
+                                                kf_output.update_iterated_dyn_share_GNSS();// 使用图优化后的结果对滤波器预测状态进行更新
+                                                std::cout << "Pos after GNSS update: " << kf_output.x_.pos << std::endl;
+                                                Eigen::Vector3d pos_enu;
+                                                if (!runtime_pos_log) cout_state_to_file(pos_enu);// true
+                                                // sensor_msgs::NavSatFix gnss_lla_msg;
+                                                // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
+                                                // gnss_lla_msg.header.frame_id = "camera_init";
+                                                // gnss_lla_msg.latitude = pos_enu(0);
+                                                // gnss_lla_msg.longitude = pos_enu(1);
+                                                // gnss_lla_msg.altitude = pos_enu(2);
+                                                if ((out_state.pos - kf_output.x_.pos).norm() > 0.1 && pose_graph_key_pose.size() > 4)// 1338 1342
+                                                {                                                
+                                                    curvefitter::PoseData pose_data;
+                                                    pose_data.timestamp = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
+                                                    map_time = pose_data.timestamp;
+                                                    pose_data.orientation = Sophus::SO3d(Eigen::Quaterniond(kf_output.x_.rot).normalized().toRotationMatrix());
+                                                    pose_data.position = kf_output.x_.pos;
+                                                    if (map_time > pose_graph_key_pose.back().timestamp) // + 1e-9)
+                                                    {
+                                                        pose_time_vector.push_back(pose_data.timestamp);
+                                                        pose_graph_key_pose.emplace_back(pose_data);// 没有加入LiDAR_points
+                                                    }
+                                                    else
+                                                    // else if (map_time == pose_time_vector.back())
+                                                    {
+                                                        pose_data.timestamp = pose_graph_key_pose.back().timestamp;
+                                                        pose_graph_key_pose.back() = pose_data;
+                                                    }
+                                                    // curvefitter::Trajectory<4> traj(0.1);
+                                                    // std::shared_ptr<curvefitter::Trajectory<4> > Traj_ptr = std::make_shared<curvefitter::Trajectory<4> >(traj);  
+                                                    traj_manager->SetTrajectory(std::make_shared<curvefitter::Trajectory<4> >(0.025));
+                                                    traj_manager->FitCurve(pose_graph_key_pose[0].orientation.unit_quaternion(), pose_graph_key_pose[0].position, pose_time_vector[0], pose_time_vector.back(), pose_graph_key_pose);
+                                                    updatedmap.resize(points_num);
+                                                    updatedmap = traj_manager->GetUpdatedMapPoints(pose_time_vector, LiDAR_points);
+                                                    ivox_last_->AddPoints(updatedmap);// 轨迹拟合更新后的地图点
+                                                    ivox_->grids_map_ = ivox_last_->grids_map_;
+                                                    // for (auto &t : ivox_last_->grids_map_)
+                                                    // {
+                                                        // ivox_->grids_map_[t.first] = (t.second);
+                                                    // }
+                                                    // ivox_ = std::make_shared<IVoxType>(*ivox_last_);
+                                                }
+                                                else
+                                                {
+                                                    ivox_last_->grids_map_ = ivox_->grids_map_;
+                                                }
+                                             // reset_cov_output(kf_output.P_);
+                                                traj_manager->ResetTrajectory(pose_graph_key_pose, pose_time_vector, LiDAR_points, points_num);// 清空轨迹（关键帧 时间戳 特征点 特征点数量）
+                                            }
+                                        }
+                                        else// 仅仅processGNSS
+                                        {
+                                            if (dt_cov > 0.0)
+                                            {
+                                                kf_output.predict(dt_cov, Q_output, input_in, false, true);// prop_cov
+                                            }
+                                        
+                                            kf_output.predict(dt, Q_output, input_in, true, false);// predict_state
+
+                                            time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
+                                            time_update_last = time_predict_last_const;
+                                            state_out = kf_output.x_;
+                                         // state_out.rot = state_out.rot; //.normalized().toRotationMatrix();
+                                         // state_out.rot.normalize();
+                                         // state_out.pos = state_out.pos;
+                                        // state_out.vel = state_out.vel;
+                                            p_gnss->processGNSS(gnss_cur, state_out);// select + align
+                                            if (p_gnss->gnss_ready)// gnss_ready = GNSSLIAlign();// 初始化外参R p dt
+                                            {
+                                                // printf("time gnss ready: %f \n", time_predict_last_const);
+                                                Eigen::Vector3d pos_enu;
+                                                if (!runtime_pos_log) cout_state_to_file(pos_enu);// true
+                                                // sensor_msgs::NavSatFix gnss_lla_msg;
+                                                // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
+                                                // gnss_lla_msg.header.frame_id = "camera_init";
+                                                // gnss_lla_msg.latitude = pos_enu(0);
+                                                // gnss_lla_msg.longitude = pos_enu(1);
+                                                // gnss_lla_msg.altitude = pos_enu(2);
+                                            }
+                                        }
+                                        p_gnss->gnss_msg.pop();
+                                        if(!p_gnss->gnss_msg.empty())// 处理下一个gnss_msg
+                                        {
+                                            gnss_cur = p_gnss->gnss_msg.front();
+                                        }
+                                        else
+                                        {
+                                            break;
+                                        }
+                                    }
+                                }// time_predict_last_const 与 imu_next 之间的gnss处理完毕
+                                if (!p_nmea->nmea_msg.empty() && NMEA_ENABLE)
+                                {   
+                                    nmea_cur = p_nmea->nmea_msg.front();
+                                    while (nmea_cur->header.stamp.toSec() - time_diff_nmea_local < time_predict_last_const)
+                                    {
+                                        p_nmea->nmea_msg.pop();
+                                        if(!p_nmea->nmea_msg.empty())
+                                        {
+                                            nmea_cur = p_nmea->nmea_msg.front();
+                                        }
+                                        else
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    if (p_nmea->nmea_msg.empty()) break;
+                                    while ((imu_next.header.stamp.toSec() >= nmea_cur->header.stamp.toSec() - time_diff_nmea_local) && (nmea_cur->header.stamp.toSec() - time_diff_nmea_local >= time_predict_last_const))
+                                    {
+                                        double dt = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_predict_last_const;
+                                        double dt_cov = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_update_last;
+
+                                        if (p_nmea->nmea_ready)
+                                        {
+                                            if (dt_cov > 0.0)
+                                            {
+                                                kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                            }
+                                            kf_output.predict(dt, Q_output, input_in, true, false);
+                                            time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
+                                            time_update_last = time_predict_last_const;
+                                            p_nmea->processNMEA(nmea_cur, kf_output.x_);
+                                            p_nmea->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
+                                            // p_gnss->sqrt_lidar *= 0.002;
+                                            update_nmea = p_nmea->Evaluate(kf_output.x_);
+                                            if (!p_nmea->nmea_ready)
+                                            {
+                                                flg_reset = true;
+                                                p_nmea->nmea_msg.pop();
+                                                if(!p_nmea->nmea_msg.empty())
+                                                {
+                                                    nmea_cur = p_nmea->nmea_msg.front();
+                                                }
+                                                break; // ?
+                                            }
+
+                                            if (update_nmea)
+                                            {
+                                                kf_output.update_iterated_dyn_share_NMEA();
+                                                if (!runtime_pos_log) cout_state_to_file_nmea();
+                                            }
+                                        }
+                                        else
+                                        {
+                                            if (dt_cov > 0.0)
+                                            {
+                                                kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                            }
+                                        
+                                            kf_output.predict(dt, Q_output, input_in, true, false);
+
+                                            time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
+                                            time_update_last = time_predict_last_const;
+                                            state_out = kf_output.x_;
+                                            // state_out.rot = state_out.rot; //.normalized().toRotationMatrix();
+                                            // state_out.pos = state_out.pos;
+                                            // state_out.vel = state_out.vel;
+                                            p_nmea->processNMEA(nmea_cur, state_out);
+                                        }
+                                        p_nmea->nmea_msg.pop();
+                                        if(!p_nmea->nmea_msg.empty())
+                                        {
+                                            nmea_cur = p_nmea->nmea_msg.front();
+                                        }
+                                        else
+                                        {
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (flg_reset)
+                                {
+                                    break;
+                                }
+                                angvel_avr<<imu_next.angular_velocity.x, imu_next.angular_velocity.y, imu_next.angular_velocity.z;
+                                acc_avr   <<imu_next.linear_acceleration.x, imu_next.linear_acceleration.y, imu_next.linear_acceleration.z;
+
+                                /*** covariance update ***/
+                                double dt = imu_next.header.stamp.toSec() - time_predict_last_const;// dt = dt_cov ?
+                                time_predict_last_const = imu_next.header.stamp.toSec(); 
+                                double dt_cov = imu_next.header.stamp.toSec() - time_update_last; 
+
+                                if (dt_cov > 0.0)
+                                {
+                                    time_update_last = imu_next.header.stamp.toSec();
+
+                                    kf_output.predict(dt_cov, Q_output, input_in, false, true);// predict state
+                                }
+                                kf_output.predict(dt, Q_output, input_in, true, false);// predict cov
+                                kf_output.update_iterated_dyn_share_IMU();// update with the imu
+                                imu_deque.pop_front();
+                                if (imu_deque.empty()) break;
+                                imu_last = imu_next;
+                                imu_next = *(imu_deque.front());
+                                imu_comes = time_current >= imu_next.header.stamp.toSec();// imu_next 是否仍然早于当前雷达点
                             }
                         }
-                        time_current = imu_next.header.stamp.toSec();
-
-                        if (!is_first_frame)
+                        if (flg_reset)
                         {
-                        if (!p_gnss->gnss_msg.empty() && GNSS_ENABLE)
+                            break;
+                        }
+                        if (!p_gnss->gnss_msg.empty() && GNSS_ENABLE)// no imu meas 处理time_current之前的gnss
                         {
                             gnss_cur = p_gnss->gnss_msg.front();
-                            while (time2sec(gnss_cur[0]->time) - time_diff_gnss_local <= time_predict_last_const)
+                            // printf("%f, %f, %f\n", time2sec(gnss_cur[0]->time), time_diff_gnss_local, time_predict_last_const);
+                            while ( time2sec(gnss_cur[0]->time) - time_diff_gnss_local < time_predict_last_const)//pop out of date gnss_msg
                             {
                                 p_gnss->gnss_msg.pop();
                                 if(!p_gnss->gnss_msg.empty())
@@ -1466,47 +1067,59 @@ int main(int argc, char** argv)
                                 }
                             }
                             if (p_gnss->gnss_msg.empty()) break;
-                        while ((time_current > time2sec(gnss_cur[0]->time) - time_diff_gnss_local) && (time2sec(gnss_cur[0]->time) - time_diff_gnss_local > time_predict_last_const))
-                        {
-                            double dt = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_predict_last_const;
-                            double dt_cov = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_update_last;
-
-                            if (p_gnss->gnss_ready)
+                            while (time_current >= time2sec(gnss_cur[0]->time) - time_diff_gnss_local && time2sec(gnss_cur[0]->time) - time_diff_gnss_local >= time_predict_last_const)
                             {
-                                if (dt_cov > 0.0)
+                                double dt = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_predict_last_const;
+                                double dt_cov = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_update_last;
+                                // cout << "check gnss ready:" << p_gnss->gnss_ready << endl;
+                                if (p_gnss->gnss_ready)
                                 {
-                                    // kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                    time_update_last = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
-                                }
-                                // kf_output.predict(dt, Q_output, input_in, true, false);
-                                p_gnss->pre_integration->push_back(dt, acc_avr_norm, angvel_avr); //acc_avr_norm, angvel_avr); 
-                                // change to state_const.omg and state_const.acc? 
-                                time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
-                                p_gnss->processGNSS(gnss_cur, kf_output.x_);
-                                if (!nolidar)
-                                {
-                                    p_gnss->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
-                                }
-                                update_gnss = p_gnss->Evaluate(kf_output.x_); 
-                                if (!p_gnss->gnss_ready)
-                                {
-                                    flg_reset = true;
-                                    p_gnss->gnss_msg.pop();
-                                    if(!p_gnss->gnss_msg.empty())
+                                    std::cout << "time_predict_last: " << time_predict_last_const << std::endl;
+                                    std::cout << "gnss_cur: "<< time2sec(gnss_cur[0]->time) << std::endl;
+                                    std::cout << "time_current_point: " << time_current << std::endl;
+                                    if (dt_cov > 0.0)
                                     {
-                                        gnss_cur = p_gnss->gnss_msg.front();
+                                        kf_output.predict(dt_cov, Q_output, input_in, false, true);//predict cov
                                     }
-                                    break; // ?
-                                }
-                                if (update_gnss)
-                                {
-                                    if (!nolidar)
+                                    kf_output.predict(dt, Q_output, input_in, true, false);// predict state
+
+                                    // p_gnss->pre_integration->push_back(dt, kf_output.x_.acc + kf_output.x_.ba, kf_output.x_.omg + kf_output.x_.bg); // acc_avr, angvel_avr); 
+                                    // p_gnss->processIMUOutput(dt, kf_output.x_.acc, kf_output.x_.omg);
+
+                                    time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
+                                    time_update_last = time_predict_last_const;
+                                    p_gnss->processGNSS(gnss_cur, kf_output.x_);// select + align
+                                    p_gnss->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
+                                    // p_gnss->sqrt_lidar *= 0.002;
+                                    update_gnss = p_gnss->Evaluate(kf_output.x_);// addfactor+runISAM2opt
+                                    if (!p_gnss->gnss_ready)
+                                    {
+                                        flg_reset = true;
+                                        p_gnss->gnss_msg.pop();
+                                        if(!p_gnss->gnss_msg.empty())
+                                        {
+                                            gnss_cur = p_gnss->gnss_msg.front();
+                                        }
+                                        break; // ?
+                                    }
+
+                                    if (update_gnss)
                                     {
                                         state_output out_state = kf_output.x_;
+                                        std::cout << "Pos before GNSS update: " << kf_output.x_.pos << std::endl;
                                         kf_output.update_iterated_dyn_share_GNSS();
+                                        std::cout << "Pos after GNSS update: " << kf_output.x_.pos << std::endl;
                                         // reset_cov_output(kf_output.P_);
+                                        Eigen::Vector3d pos_enu;
+                                        if (!runtime_pos_log) cout_state_to_file(pos_enu);
+                                        // sensor_msgs::NavSatFix gnss_lla_msg;
+                                        // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
+                                        // gnss_lla_msg.header.frame_id = "camera_init";
+                                        // gnss_lla_msg.latitude = pos_enu(0);
+                                        // gnss_lla_msg.longitude = pos_enu(1);
+                                        // gnss_lla_msg.altitude = pos_enu(2);
                                         if ((out_state.pos - kf_output.x_.pos).norm() > 0.1 && pose_graph_key_pose.size() > 4)
-                                        {                                    
+                                        {                                         
                                             curvefitter::PoseData pose_data;
                                             pose_data.timestamp = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
                                             map_time = pose_data.timestamp;
@@ -1518,26 +1131,19 @@ int main(int argc, char** argv)
                                                 pose_time_vector.push_back(pose_data.timestamp);
                                                 pose_graph_key_pose.emplace_back(pose_data);
                                             }
-                                            // else if (map_time == pose_time_vector.back())
                                             else
+                                            // else if (map_time == pose_time_vector.back())
                                             {
                                                 pose_data.timestamp = pose_graph_key_pose.back().timestamp;
                                                 pose_graph_key_pose.back() = pose_data;
                                             }
                                             // pose_graph_key_pose.emplace_back(pose_data);
-                                            // curvefitter::Trajectory<4> traj(0.1);
-                                            // std::shared_ptr<curvefitter::Trajectory<4> > Traj_ptr = std::make_shared<curvefitter::Trajectory<4> >(traj);  
                                             traj_manager->SetTrajectory(std::make_shared<curvefitter::Trajectory<4> >(0.025));
                                             traj_manager->FitCurve(pose_graph_key_pose[0].orientation.unit_quaternion(), pose_graph_key_pose[0].position, pose_time_vector[0], pose_time_vector.back(), pose_graph_key_pose);
                                             updatedmap.resize(points_num);
                                             updatedmap = traj_manager->GetUpdatedMapPoints(pose_time_vector, LiDAR_points);
                                             ivox_last_->AddPoints(updatedmap);
                                             ivox_->grids_map_ = ivox_last_->grids_map_;
-                                            // for (auto &t : ivox_last_->grids_map_)
-                                            // {
-                                                // (ivox_->grids_map_[t.first]) = (t.second);
-                                            // }
-                                            // ivox_ = std::make_shared<IVoxType>(*ivox_last_);
                                         }
                                         else
                                         {
@@ -1545,72 +1151,50 @@ int main(int argc, char** argv)
                                         }
                                         traj_manager->ResetTrajectory(pose_graph_key_pose, pose_time_vector, LiDAR_points, points_num);
                                     }
-                                    Eigen::Vector3d pos_enu;
-                                    if (!runtime_pos_log) cout_state_to_file(pos_enu);
-                                    // sensor_msgs::NavSatFix gnss_lla_msg;
-                                    // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
-                                    // gnss_lla_msg.header.frame_id = "camera_init";
-                                    // gnss_lla_msg.latitude = pos_enu(0);
-                                    // gnss_lla_msg.longitude = pos_enu(1);
-                                    // gnss_lla_msg.altitude = pos_enu(2);
-                                    // pub_gnss_lla.publish(gnss_lla_msg);
                                 }
-                            }
-                            else
-                            {
-                                if (dt_cov > 0.0)
+                                else// processGNSS
                                 {
-                                    // kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                    time_update_last = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
-                                }
-                                // kf_output.predict(dt, Q_output, input_in, true, false);
-                                time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
-                                p_gnss->processGNSS(gnss_cur, kf_output.x_);
-                                if (p_gnss->gnss_ready)
-                                {
-                                    Eigen::Vector3d pos_enu;
-                                    if (!runtime_pos_log) cout_state_to_file(pos_enu);
-                                    // printf("time gnss ready: %f \n", time_predict_last_const);
-                                    // sensor_msgs::NavSatFix gnss_lla_msg;
-                                    // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
-                                    // gnss_lla_msg.header.frame_id = "camera_init";
-                                    // gnss_lla_msg.latitude = pos_enu(0);
-                                    // gnss_lla_msg.longitude = pos_enu(1);
-                                    // gnss_lla_msg.altitude = pos_enu(2);
-                                    // pub_gnss_lla.publish(gnss_lla_msg);
-                                    if (nolidar)
+                                    if (dt_cov > 0.0)
                                     {
-                                        // Eigen::Matrix3d R_enu_local_;
-                                        // R_enu_local_ = Eigen::AngleAxisd(p_gnss->yaw_enu_local, Eigen::Vector3d::UnitZ());
-                                        kf_output.x_.pos = p_gnss->p_assign->isamCurrentEstimate.at<gtsam::Vector12>(F(p_gnss->frame_num-1)).segment<3>(0); // p_gnss->anc_ecef - p_gnss->R_ecef_enu * R_enu_local_ * state_const.rot_end * p_gnss->Tex_imu_r;
-                                        kf_output.x_.rot = p_gnss->p_assign->isamCurrentEstimate.at<gtsam::Rot3>(R(p_gnss->frame_num-1)).matrix(); // p_gnss->R_ecef_enu * R_enu_local_ * state_const.rot_end;
-                                        // kf_output.x_.rot.normalize();
-                                        kf_output.x_.vel = p_gnss->p_assign->isamCurrentEstimate.at<gtsam::Vector12>(F(p_gnss->frame_num-1)).segment<3>(3); // p_gnss->R_ecef_enu * R_enu_local_ * state_const.vel_end; // Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
-                                        kf_output.x_.ba = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
-                                        kf_output.x_.bg = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
-                                        kf_output.x_.omg = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
-                                        kf_output.x_.gravity = p_gnss->R_ecef_enu * kf_output.x_.gravity; // * R_enu_local_ 
-                                        kf_output.x_.acc = kf_output.x_.rot.transpose() * (-kf_output.x_.gravity); // R_ecef_enu * state.vel_end;.conjugate().normalized()
-                                        
-                                        kf_output.P_ = MD(24,24)::Identity() * INIT_COV;
+                                        kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                    }
+                                    kf_output.predict(dt, Q_output, input_in, true, false);
+                                    time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
+                                    time_update_last = time_predict_last_const;
+                                    state_out = kf_output.x_;
+                                    // state_out.rot = state_out.rot; //.normalized().toRotationMatrix();
+                                    // state_out.rot.normalize();
+                                    // state_out.pos = state_out.pos;
+                                    // state_out.vel = state_out.vel;
+                                    p_gnss->processGNSS(gnss_cur, state_out);
+                                    if (p_gnss->gnss_ready)
+                                    {
+                                        // printf("time gnss ready: %f \n", time_predict_last_const);
+                                        Eigen::Vector3d pos_enu;
+                                        if (!runtime_pos_log) cout_state_to_file(pos_enu);
+                                        // sensor_msgs::NavSatFix gnss_lla_msg;
+                                        // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
+                                        // gnss_lla_msg.header.frame_id = "camera_init";
+                                        // gnss_lla_msg.latitude = pos_enu(0);
+                                        // gnss_lla_msg.longitude = pos_enu(1);
+                                        // gnss_lla_msg.altitude = pos_enu(2);
                                     }
                                 }
+                                p_gnss->gnss_msg.pop();
+                                if(!p_gnss->gnss_msg.empty())// 处理下一条gnss
+                                {
+                                    gnss_cur = p_gnss->gnss_msg.front();
+                                }
+                                else
+                                {
+                                    break;
+                                }
                             }
-                            p_gnss->gnss_msg.pop();
-                            if(!p_gnss->gnss_msg.empty())
-                            {
-                                gnss_cur = p_gnss->gnss_msg.front();
-                            }
-                            else
-                            {
-                                break;
-                            }
-                        }
                         }
                         if (!p_nmea->nmea_msg.empty() && NMEA_ENABLE)
                         {
                             nmea_cur = p_nmea->nmea_msg.front();
-                            while ( nmea_cur->header.stamp.toSec() - time_diff_nmea_local < time_predict_last_const)
+                            while (nmea_cur->header.stamp.toSec() - time_diff_nmea_local < time_predict_last_const)
                             {
                                 p_nmea->nmea_msg.pop();
                                 if(!p_nmea->nmea_msg.empty())
@@ -1623,132 +1207,568 @@ int main(int argc, char** argv)
                                 }
                             }
                             if (p_nmea->nmea_msg.empty()) break;
-                        while ((time_current > nmea_cur->header.stamp.toSec() - time_diff_nmea_local) && (nmea_cur->header.stamp.toSec() - time_diff_nmea_local >= time_predict_last_const))
-                        {
-                            double dt = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_predict_last_const;
-                            double dt_cov = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_update_last;
-
-                            if (p_nmea->nmea_ready)
+                            while (time_current >= nmea_cur->header.stamp.toSec() - time_diff_nmea_local && nmea_cur->header.stamp.toSec() - time_diff_nmea_local >= time_predict_last_const)
                             {
-                                if (dt_cov > 0.0)
-                                {
-                                    // kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                    time_update_last = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
-                                }
-                                // kf_output.predict(dt, Q_output, input_in, true, false);
-                                p_nmea->pre_integration->push_back(dt, acc_avr_norm, angvel_avr); //acc_avr_norm, angvel_avr); 
-                                time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
-                                p_nmea->processNMEA(nmea_cur, kf_output.x_);
-                                if (!nolidar)
-                                {
-                                    p_nmea->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
-                                }
-                                update_nmea = p_nmea->Evaluate(kf_output.x_); 
-                                if (!p_nmea->nmea_ready)
-                                {
-                                    flg_reset = true;
-                                    p_nmea->nmea_msg.pop();
-                                    if(!p_nmea->nmea_msg.empty())
-                                    {
-                                        nmea_cur = p_nmea->nmea_msg.front();
-                                    }
-                                    break; // ?
-                                }
-                                if (update_nmea)
-                                {
-                                    if (!nolidar)
-                                    {
-                                        kf_output.update_iterated_dyn_share_NMEA();
-                                        // reset_cov_output(kf_output.P_);
-                                    }
-                                    if (!runtime_pos_log) cout_state_to_file_nmea();
-                                }
-                            }
-                            else
-                            {
-                                if (dt_cov > 0.0)
-                                {
-                                    kf_output.predict(dt_cov, Q_output, input_in, false, true);
-                                    time_update_last = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
-                                }
-                                kf_output.predict(dt, Q_output, input_in, true, false);
-                                time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
-                                p_nmea->processNMEA(nmea_cur, kf_output.x_);
+                                double dt = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_predict_last_const;
+                                double dt_cov = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_update_last;
                                 if (p_nmea->nmea_ready)
                                 {
-                                    if (nolidar)
+                                    if (dt_cov > 0.0)
                                     {
-                                        Eigen::Matrix3d R_enu_local;
-                                        R_enu_local = Eigen::AngleAxisd(p_nmea->yaw_enu_local, Eigen::Vector3d::UnitZ()); 
-                                        kf_output.x_.pos = p_nmea->p_assign->isamCurrentEstimate.at<gtsam::Vector12>(F(p_nmea->frame_num-1)).segment<3>(0); // p_gnss->anc_ecef - p_gnss->R_ecef_enu * R_enu_local_ * state_const.rot_end * p_gnss->Tex_imu_r;
-                                        kf_output.x_.rot = p_nmea->p_assign->isamCurrentEstimate.at<gtsam::Rot3>(R(p_nmea->frame_num-1)).matrix(); // p_gnss->R_ecef_enu * R_enu_local_ * state_const.rot_end;
-                                        kf_output.x_.vel = p_nmea->p_assign->isamCurrentEstimate.at<gtsam::Vector12>(F(p_nmea->frame_num-1)).segment<3>(3); // p_gnss->R_ecef_enu * R_enu_local_ * state_const.vel_end; // Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
-                                        kf_output.x_.ba = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
-                                        kf_output.x_.bg = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
-                                        kf_output.x_.omg = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
-                                        kf_output.x_.gravity = R_enu_local * kf_output.x_.gravity; // * R_enu_local_ 
-                                        kf_output.x_.acc = kf_output.x_.rot.transpose() * (-kf_output.x_.gravity); // R_ecef_enu * state.vel_end;.conjugate().normalized()
-                                        
-                                        kf_output.P_ = MD(24,24)::Identity() * INIT_COV;
+                                        kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                    }
+                                    kf_output.predict(dt, Q_output, input_in, true, false);
+
+                                    time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
+                                    time_update_last = time_predict_last_const;
+                                    p_nmea->processNMEA(nmea_cur, kf_output.x_);
+                                    p_nmea->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
+                                    // p_gnss->sqrt_lidar *= 0.002;
+                                    update_nmea = p_nmea->Evaluate(kf_output.x_);
+                                    if (!p_nmea->nmea_ready)
+                                    {
+                                        flg_reset = true;
+                                        p_nmea->nmea_msg.pop();
+                                        if(!p_nmea->nmea_msg.empty())
+                                        {
+                                            nmea_cur = p_nmea->nmea_msg.front();
+                                        }
+                                        break; // ?
+                                    }
+
+                                    if (update_nmea)
+                                    {
+                                        kf_output.update_iterated_dyn_share_NMEA();
+                                        if (!runtime_pos_log) cout_state_to_file_nmea();
                                     }
                                 }
+                                else
+                                {
+                                    if (dt_cov > 0.0)
+                                    {
+                                        kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                    }
+                                    kf_output.predict(dt, Q_output, input_in, true, false);
+                                    time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
+                                    time_update_last = time_predict_last_const;
+                                    state_out = kf_output.x_;
+                                    // state_out.rot = state_out.rot; //.normalized().toRotationMatrix();
+                                    // state_out.pos = state_out.pos;
+                                    // state_out.vel = state_out.vel;
+                                    p_nmea->processNMEA(nmea_cur, state_out);
+                                }
+                                p_nmea->nmea_msg.pop();
+                                if(!p_nmea->nmea_msg.empty())
+                                {
+                                    nmea_cur = p_nmea->nmea_msg.front();
+                                }
+                                else
+                                {
+                                    break;
+                                }
                             }
-                            p_nmea->nmea_msg.pop();
-                            if(!p_nmea->nmea_msg.empty())
-                            {
-                                nmea_cur = p_nmea->nmea_msg.front();
-                            }
-                            else
-                            {
-                                break;
-                            }
-                        }
                         }
                         if (flg_reset)
                         {
                             break;
                         }
                         double dt = time_current - time_predict_last_const;
+                        // double propag_state_start = omp_get_wtime();
+                        if(!prop_at_freq_of_imu)// false lack of liadr cov predict
                         {
                             double dt_cov = time_current - time_update_last;
                             if (dt_cov > 0.0)
                             {
-                                // kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                kf_output.predict(dt_cov, Q_output, input_in, false, true);// predict cov
                                 time_update_last = time_current;
                             }
-                            // kf_output.predict(dt, Q_output, input_in, true, false);
-                            if (GNSS_ENABLE)   p_gnss->pre_integration->push_back(dt, acc_avr_norm, angvel_avr); // acc_avr_norm, angvel_avr); // 
-                            if (NMEA_ENABLE)   p_nmea->pre_integration->push_back(dt, acc_avr_norm, angvel_avr); // acc_avr_norm, angvel_avr); // 
                         }
+                        // if (dt > 0.0)
+                        {
+                            kf_output.predict(dt, Q_output, input_in, true, false);// predict state
+                            time_predict_last_const = time_current;
+                            if (feats_down_size < 1)// No point, skip this scan
+                            {
+                                ROS_WARN("No point, skip this scan!\n");
+                                idx += time_seq[k];
+                                continue;
+                            }
+                            if (!kf_output.update_iterated_dyn_share_modified()) // lidar update only one point at the same time_seq[k],if current time points can find a constraint
+                            {
+                                //std::cout << "update_iterated_dyn_share_modified! " << std::endl;
+                                idx = idx+time_seq[k];
+                                continue;
+                            }
+                        }
+                        // else
+                        // {
+                        //     idx = idx+time_seq[k];
+                        //     continue;
+                        // }
+                    
+                        // solve_start = omp_get_wtime();
+                        
+                        if (publish_odometry_without_downsample)// publish odometry results in local world frame at point sampling frequency -- false
+                        {
+                            /******* Publish odometry *******/
 
-                        time_predict_last_const = time_current;
-
-                        angvel_avr<<imu_next.angular_velocity.x, imu_next.angular_velocity.y, imu_next.angular_velocity.z;
-                        if (nolidar) kf_output.x_.omg = angvel_avr;
-                        acc_avr   <<imu_next.linear_acceleration.x, imu_next.linear_acceleration.y, imu_next.linear_acceleration.z; 
-                        acc_avr_norm = acc_avr * G_m_s2 / acc_norm;
-                        kf_output.update_iterated_dyn_share_IMU();
-                        imu_deque.pop_front();
-                        if (imu_deque.empty()) break;
+                            publish_odometry(pubOdomAftMapped);
+                            if (runtime_pos_log)// false
+                            {
+                                euler_cur = SO3ToEuler(kf_output.x_.rot);
+                                fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " " << kf_output.x_.pos.transpose() << " " << euler_cur.transpose() << " " << kf_output.x_.vel.transpose() \
+                                <<" "<<kf_output.x_.omg.transpose()<<" "<<kf_output.x_.acc.transpose()<<" "<<kf_output.x_.gravity.transpose()<<" "<<kf_output.x_.bg.transpose()<<" "<<kf_output.x_.ba.transpose() << std::endl;
+                            }
+                        }
+                        std::vector<Eigen::Vector3d> lidarpoints;
+                        for (int j = 0; j < time_seq[k]; j++)// lidarpoints
+                        {
+                            PointType &point_body_j  = feats_down_body->points[idx+j+1];
+                            PointType &point_world_j = feats_down_world->points[idx+j+1];
+                            //std::cout << "pointBodyToWorld! " << std::endl;
+                            pointBodyToWorld(&point_body_j, &point_world_j);
+                            if (GNSS_ENABLE || NMEA_ENABLE)
+                            lidarpoints.push_back(pimu_list[idx+j+1]); // (Eigen::Vector3d(point_body_j.x, point_body_j.y, point_body_j.z));
+                        }
+                        if (GNSS_ENABLE || NMEA_ENABLE)// AddGraphPose -- R p t
+                        {
+                            if (pose_graph_key_pose.empty())
+                            {
+                                traj_manager->AddGraphPose(Eigen::Quaterniond(kf_output.x_.rot).normalized(), kf_output.x_.pos, lidarpoints, time_current, pose_graph_key_pose, pose_time_vector, LiDAR_points, points_num);
+                            }
+                            else
+                            {
+                                if (time_current > pose_graph_key_pose.back().timestamp && lidarpoints.size() > 0)
+                                traj_manager->AddGraphPose(Eigen::Quaterniond(kf_output.x_.rot).normalized(), kf_output.x_.pos, lidarpoints, time_current, pose_graph_key_pose, pose_time_vector, LiDAR_points, points_num);
+                            }
+                        }
+                        idx += time_seq[k];// process the next time point
+                    }
+                    std::cout << "pcl_end_time: " << time_predict_last_const << std::endl;
+                }
+                else// no ponts time_seq
+                {
+                    std::cout << "No points current time !" << std::endl;
+                    if (GNSS_ENABLE)  p_gnss->nolidar_cur = true;
+                    if (NMEA_ENABLE)  p_nmea->nolidar_cur = true;
+                    if (!imu_deque.empty())
+                    { 
                         imu_last = imu_next;
                         imu_next = *(imu_deque.front());
-                    }
-                    else
-                    {
-                        imu_deque.pop_front();
-                        if (imu_deque.empty()) break;
-                        imu_last = imu_next;
-                        imu_next = *(imu_deque.front());
-                    }
-                    }
+                        // imu_first_time = imu_deque.front()->header.stamp.toSec();
+                        while (imu_next.header.stamp.toSec() > time_current && ((imu_next.header.stamp.toSec() < imu_first_time + lidar_time_inte && nolidar) || (imu_next.header.stamp.toSec() < Measures.lidar_beg_time + lidar_time_inte && !nolidar)))
+                        { // >= ?
+                            if (is_first_frame)// time_current = imu_next.header.stamp.toSec() pre_integration->repropagate setacc0gyr0
+                            {
+                                if (!nolidar && GNSS_ENABLE) //std::vector<Eigen::Vector3d>().swap(p_gnss->norm_vec_holder);
+                                {
+                                    p_gnss->p_assign->process_feat_num = 0;
+                                    p_gnss->norm_vec_num = 0;
+                                }
+                                if (!nolidar && NMEA_ENABLE) //std::vector<Eigen::Vector3d>().swap(p_gnss->norm_vec_holder);
+                                {
+                                    p_nmea->p_assign->process_feat_num = 0;
+                                    p_nmea->norm_vec_num = 0;
+                                }
+
+                                if (!p_gnss->gnss_msg.empty() && GNSS_ENABLE)// imu_next.header.stamp.toSec() > front_gnss - time_diff_gnss_local;
+                                {
+                                    gnss_cur = p_gnss->gnss_msg.front();
+                                    double front_gnss_ts = time2sec(gnss_cur[0]->time); // take time
+                                    time_current = front_gnss_ts - time_diff_gnss_local;
+                                    while (imu_next.header.stamp.toSec() < time_current) // 0.05
+                                    {
+                                        ROS_WARN("throw IMU, only should happen at the beginning 2510");
+                                        imu_deque.pop_front();
+                                        if (imu_deque.empty()) break;
+                                        imu_last = imu_next;
+                                        imu_next = *(imu_deque.front()); // could be used to initialize
+                                    }
+                                    if (imu_deque.empty()) break;
+                                }
+                                else if (!p_nmea->nmea_msg.empty() && NMEA_ENABLE)
+                                {
+                                    nmea_cur = p_nmea->nmea_msg.front();
+                                    double front_nmea_ts = nmea_cur->header.stamp.toSec(); // take time
+                                    time_current = front_nmea_ts - time_diff_nmea_local;
+                                    while (imu_next.header.stamp.toSec() < time_current) // 0.05
+                                    {
+                                        ROS_WARN("throw IMU, only should happen at the beginning 2510");
+                                        imu_deque.pop_front();
+                                        if (imu_deque.empty()) break;
+                                        imu_last = imu_next;
+                                        imu_next = *(imu_deque.front()); // could be used to initialize
+                                    }
+                                    if (imu_deque.empty()) break;
+                                }
+                                else
+                                {
+                                    if (nolidar)
+                                    {
+                                        while (imu_next.header.stamp.toSec() < imu_first_time + lidar_time_inte)
+                                        {
+                                            // meas.imu.emplace_back(imu_deque.front()); should add to initialization
+                                            imu_deque.pop_front();
+                                            if(imu_deque.empty()) break;
+                                            imu_last = imu_next;
+                                            imu_next = *(imu_deque.front()); // could be used to initialize
+                                        }
+                                        // if (imu_deque.empty()) break;
+                                    }
+                                    else
+                                    {
+                                        while (imu_next.header.stamp.toSec() < Measures.lidar_beg_time + lidar_time_inte)//?
+                                        {
+                                            // meas.imu.emplace_back(imu_deque.front()); should add to initialization
+                                            imu_deque.pop_front();
+                                            if(imu_deque.empty()) break;
+                                            imu_last = imu_next;
+                                            imu_next = *(imu_deque.front());
+                                        }
+                                    }
+                                    break;
+                                }
+                                angvel_avr<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;
+                                if (nolidar) kf_output.x_.omg = angvel_avr;
+                                            
+                                acc_avr   <<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z;
+                                time_current = imu_next.header.stamp.toSec();// time_current
+
+                                time_update_last = time_current;
+                                time_predict_last_const = time_current;
+                                acc_avr_norm = acc_avr * G_m_s2 / acc_norm;
+                                if (GNSS_ENABLE)
+                                {
+                                    p_gnss->pre_integration->repropagate(kf_output.x_.ba, kf_output.x_.bg);
+                                    p_gnss->pre_integration->setacc0gyr0(acc_avr_norm, angvel_avr); 
+                                }
+                                if (NMEA_ENABLE)
+                                {
+                                    p_nmea->pre_integration->repropagate(kf_output.x_.ba, kf_output.x_.bg);
+                                    p_nmea->pre_integration->setacc0gyr0(acc_avr_norm, angvel_avr); 
+                                }
+
+                                {
+                                    is_first_frame = false;
+                                }
+                            }
+                            time_current = imu_next.header.stamp.toSec();
+
+                            if (!is_first_frame)
+                            {
+                                if (!p_gnss->gnss_msg.empty() && GNSS_ENABLE)
+                                {
+                                    gnss_cur = p_gnss->gnss_msg.front();
+                                    while (time2sec(gnss_cur[0]->time) - time_diff_gnss_local <= time_predict_last_const)
+                                    {
+                                        p_gnss->gnss_msg.pop();
+                                        if(!p_gnss->gnss_msg.empty())
+                                        {
+                                            gnss_cur = p_gnss->gnss_msg.front();
+                                        }
+                                        else
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    if (p_gnss->gnss_msg.empty()) break;
+                                    while ((time_current > time2sec(gnss_cur[0]->time) - time_diff_gnss_local) && (time2sec(gnss_cur[0]->time) - time_diff_gnss_local > time_predict_last_const))
+                                    {// gnss between last_predict and time_current
+                                        double dt = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_predict_last_const;
+                                        double dt_cov = time2sec(gnss_cur[0]->time) - time_diff_gnss_local - time_update_last;
+
+                                        if (p_gnss->gnss_ready)// pre_integration->push_back processGNSS Evaluate
+                                        {
+                                            std::cout << "time_predict_last: " << time_predict_last_const << std::endl;
+                                            std::cout << "gnss_cur: "<< time2sec(gnss_cur[0]->time) << std::endl;
+                                            std::cout << "time_current_imu: " << imu_next.header.stamp.toSec() << std::endl;
+                                            if (dt_cov > 0.0)
+                                            {
+                                                // kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                                time_update_last = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
+                                            }
+                                            // kf_output.predict(dt, Q_output, input_in, true, false);
+                                            p_gnss->pre_integration->push_back(dt, acc_avr_norm, angvel_avr); //acc_avr_norm, angvel_avr); propagate(dt, acc, gyr);
+                                            // change to state_const.omg and state_const.acc? 
+                                            time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
+                                            p_gnss->processGNSS(gnss_cur, kf_output.x_);
+                                            if (!nolidar)
+                                            {
+                                                p_gnss->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
+                                            }
+                                            update_gnss = p_gnss->Evaluate(kf_output.x_); 
+                                            if (!p_gnss->gnss_ready)
+                                            {
+                                                flg_reset = true;
+                                                p_gnss->gnss_msg.pop();
+                                                if(!p_gnss->gnss_msg.empty())
+                                                {
+                                                    gnss_cur = p_gnss->gnss_msg.front();
+                                                }
+                                                break; // ?
+                                            }
+                                            if (update_gnss)
+                                            {
+                                                if (!nolidar)// update_iterated_dyn_share_GNSS fitcurve
+                                                {
+                                                    state_output out_state = kf_output.x_;
+                                                    std::cout << "Pos before GNSS update: " << kf_output.x_.pos << std::endl;
+                                                    kf_output.update_iterated_dyn_share_GNSS();
+                                                    std::cout << "Pos after GNSS update: " << kf_output.x_.pos << std::endl;
+                                                    // reset_cov_output(kf_output.P_);
+                                                    if ((out_state.pos - kf_output.x_.pos).norm() > 0.1 && pose_graph_key_pose.size() > 4)
+                                                    {                                    
+                                                        curvefitter::PoseData pose_data;
+                                                        pose_data.timestamp = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
+                                                        map_time = pose_data.timestamp;
+                                                        // pose_time_vector.push_back(pose_data.timestamp);
+                                                        pose_data.orientation = Sophus::SO3d(Eigen::Quaterniond(kf_output.x_.rot).normalized().toRotationMatrix());
+                                                        pose_data.position = kf_output.x_.pos;
+                                                        if (map_time > pose_graph_key_pose.back().timestamp) // + 1e-9)
+                                                        {
+                                                            pose_time_vector.push_back(pose_data.timestamp);
+                                                            pose_graph_key_pose.emplace_back(pose_data);
+                                                        }
+                                                        // else if (map_time == pose_time_vector.back())
+                                                        else
+                                                        {
+                                                            pose_data.timestamp = pose_graph_key_pose.back().timestamp;
+                                                            pose_graph_key_pose.back() = pose_data;
+                                                        }
+                                                        // pose_graph_key_pose.emplace_back(pose_data);
+                                                        // curvefitter::Trajectory<4> traj(0.1);
+                                                        // std::shared_ptr<curvefitter::Trajectory<4> > Traj_ptr = std::make_shared<curvefitter::Trajectory<4> >(traj);  
+                                                        traj_manager->SetTrajectory(std::make_shared<curvefitter::Trajectory<4> >(0.025));
+                                                        traj_manager->FitCurve(pose_graph_key_pose[0].orientation.unit_quaternion(), pose_graph_key_pose[0].position, pose_time_vector[0], pose_time_vector.back(), pose_graph_key_pose);
+                                                        updatedmap.resize(points_num);
+                                                        updatedmap = traj_manager->GetUpdatedMapPoints(pose_time_vector, LiDAR_points);
+                                                        ivox_last_->AddPoints(updatedmap);
+                                                        ivox_->grids_map_ = ivox_last_->grids_map_;
+                                                        // for (auto &t : ivox_last_->grids_map_)
+                                                        // {
+                                                           // (ivox_->grids_map_[t.first]) = (t.second);
+                                                        // }
+                                                        // ivox_ = std::make_shared<IVoxType>(*ivox_last_);
+                                                    }
+                                                    else
+                                                    {
+                                                        ivox_last_->grids_map_ = ivox_->grids_map_;
+                                                    }
+                                                    traj_manager->ResetTrajectory(pose_graph_key_pose, pose_time_vector, LiDAR_points, points_num);
+                                                }
+                                                Eigen::Vector3d pos_enu;
+                                                if (!runtime_pos_log) cout_state_to_file(pos_enu);
+                                                // sensor_msgs::NavSatFix gnss_lla_msg;
+                                                // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
+                                                // gnss_lla_msg.header.frame_id = "camera_init";
+                                                // gnss_lla_msg.latitude = pos_enu(0);
+                                                // gnss_lla_msg.longitude = pos_enu(1);
+                                                // gnss_lla_msg.altitude = pos_enu(2);
+                                            }
+                                        }
+                                        else// only processGNSS
+                                        {
+                                            if (dt_cov > 0.0)
+                                            {
+                                                // kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                                time_update_last = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
+                                            }
+                                            // kf_output.predict(dt, Q_output, input_in, true, false);
+                                            time_predict_last_const = time2sec(gnss_cur[0]->time) - time_diff_gnss_local;
+                                            p_gnss->processGNSS(gnss_cur, kf_output.x_);
+                                            if (p_gnss->gnss_ready)
+                                            {
+                                                Eigen::Vector3d pos_enu;
+                                                if (!runtime_pos_log) cout_state_to_file(pos_enu);
+                                                // printf("time gnss ready: %f \n", time_predict_last_const);
+                                                // sensor_msgs::NavSatFix gnss_lla_msg;
+                                                // gnss_lla_msg.header.stamp = ros::Time().fromSec(time_current);
+                                                // gnss_lla_msg.header.frame_id = "camera_init";
+                                                // gnss_lla_msg.latitude = pos_enu(0);
+                                                // gnss_lla_msg.longitude = pos_enu(1);
+                                                // gnss_lla_msg.altitude = pos_enu(2);
+                                                if (nolidar)
+                                                {
+                                                    // Eigen::Matrix3d R_enu_local_;
+                                                    // R_enu_local_ = Eigen::AngleAxisd(p_gnss->yaw_enu_local, Eigen::Vector3d::UnitZ());
+                                                    kf_output.x_.pos = p_gnss->p_assign->isamCurrentEstimate.at<gtsam::Vector12>(F(p_gnss->frame_num-1)).segment<3>(0); // p_gnss->anc_ecef - p_gnss->R_ecef_enu * R_enu_local_ * state_const.rot_end * p_gnss->Tex_imu_r;
+                                                    kf_output.x_.rot = p_gnss->p_assign->isamCurrentEstimate.at<gtsam::Rot3>(R(p_gnss->frame_num-1)).matrix(); // p_gnss->R_ecef_enu * R_enu_local_ * state_const.rot_end;
+                                                    // kf_output.x_.rot.normalize();
+                                                    kf_output.x_.vel = p_gnss->p_assign->isamCurrentEstimate.at<gtsam::Vector12>(F(p_gnss->frame_num-1)).segment<3>(3); // p_gnss->R_ecef_enu * R_enu_local_ * state_const.vel_end; // Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
+                                                    kf_output.x_.ba = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
+                                                    kf_output.x_.bg = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
+                                                    kf_output.x_.omg = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
+                                                    kf_output.x_.gravity = p_gnss->R_ecef_enu * kf_output.x_.gravity; // * R_enu_local_ 
+                                                    kf_output.x_.acc = kf_output.x_.rot.transpose() * (-kf_output.x_.gravity); // R_ecef_enu * state.vel_end;.conjugate().normalized()
+                                        
+                                                    kf_output.P_ = MD(24,24)::Identity() * INIT_COV;
+                                                }
+                                            }
+                                        }
+                                        p_gnss->gnss_msg.pop();
+                                        if(!p_gnss->gnss_msg.empty())// next gnss
+                                        {
+                                            gnss_cur = p_gnss->gnss_msg.front();
+                                        }
+                                        else
+                                        {
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (!p_nmea->nmea_msg.empty() && NMEA_ENABLE)
+                                {
+                                    nmea_cur = p_nmea->nmea_msg.front();
+                                    while ( nmea_cur->header.stamp.toSec() - time_diff_nmea_local < time_predict_last_const)
+                                    {
+                                        p_nmea->nmea_msg.pop();
+                                        if(!p_nmea->nmea_msg.empty())
+                                        {
+                                            nmea_cur = p_nmea->nmea_msg.front();
+                                        }
+                                        else
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    if (p_nmea->nmea_msg.empty()) break;
+                                    while ((time_current > nmea_cur->header.stamp.toSec() - time_diff_nmea_local) && (nmea_cur->header.stamp.toSec() - time_diff_nmea_local >= time_predict_last_const))
+                                    {
+                                        double dt = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_predict_last_const;
+                                        double dt_cov = nmea_cur->header.stamp.toSec() - time_diff_nmea_local - time_update_last;
+
+                                        if (p_nmea->nmea_ready)
+                                        {
+                                            if (dt_cov > 0.0)
+                                            {
+                                                // kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                                time_update_last = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
+                                            }
+                                            // kf_output.predict(dt, Q_output, input_in, true, false);
+                                            p_nmea->pre_integration->push_back(dt, acc_avr_norm, angvel_avr); //acc_avr_norm, angvel_avr); 
+                                            time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
+                                            p_nmea->processNMEA(nmea_cur, kf_output.x_);
+                                            if (!nolidar)
+                                            {
+                                                p_nmea->sqrt_lidar = Eigen::LLT<Eigen::Matrix<double, 24, 24>>(kf_output.P_.inverse()).matrixL().transpose();
+                                            }
+                                            update_nmea = p_nmea->Evaluate(kf_output.x_); 
+                                            if (!p_nmea->nmea_ready)
+                                            {
+                                                flg_reset = true;
+                                                p_nmea->nmea_msg.pop();
+                                                if(!p_nmea->nmea_msg.empty())
+                                                {
+                                                    nmea_cur = p_nmea->nmea_msg.front();
+                                                }
+                                                break; // ?
+                                            }
+                                            if (update_nmea)
+                                            {
+                                                if (!nolidar)
+                                                {
+                                                    kf_output.update_iterated_dyn_share_NMEA();
+                                                    // reset_cov_output(kf_output.P_);
+                                                }
+                                                if (!runtime_pos_log) cout_state_to_file_nmea();
+                                            }
+                                        }
+                                        else
+                                        {
+                                            if (dt_cov > 0.0)
+                                            {
+                                                kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                                time_update_last = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
+                                            }
+                                            kf_output.predict(dt, Q_output, input_in, true, false);
+                                            time_predict_last_const = nmea_cur->header.stamp.toSec() - time_diff_nmea_local;
+                                            p_nmea->processNMEA(nmea_cur, kf_output.x_);
+                                            if (p_nmea->nmea_ready)
+                                            {
+                                                if (nolidar)
+                                                {
+                                                    Eigen::Matrix3d R_enu_local;
+                                                    R_enu_local = Eigen::AngleAxisd(p_nmea->yaw_enu_local, Eigen::Vector3d::UnitZ()); 
+                                                    kf_output.x_.pos = p_nmea->p_assign->isamCurrentEstimate.at<gtsam::Vector12>(F(p_nmea->frame_num-1)).segment<3>(0); // p_gnss->anc_ecef - p_gnss->R_ecef_enu * R_enu_local_ * state_const.rot_end * p_gnss->Tex_imu_r;
+                                                    kf_output.x_.rot = p_nmea->p_assign->isamCurrentEstimate.at<gtsam::Rot3>(R(p_nmea->frame_num-1)).matrix(); // p_gnss->R_ecef_enu * R_enu_local_ * state_const.rot_end;
+                                                    kf_output.x_.vel = p_nmea->p_assign->isamCurrentEstimate.at<gtsam::Vector12>(F(p_nmea->frame_num-1)).segment<3>(3); // p_gnss->R_ecef_enu * R_enu_local_ * state_const.vel_end; // Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
+                                                    kf_output.x_.ba = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
+                                                    kf_output.x_.bg = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
+                                                    kf_output.x_.omg = Eigen::Vector3d::Zero(); // R_ecef_enu * state.vel_end;
+                                                    kf_output.x_.gravity = R_enu_local * kf_output.x_.gravity; // * R_enu_local_ 
+                                                    kf_output.x_.acc = kf_output.x_.rot.transpose() * (-kf_output.x_.gravity); // R_ecef_enu * state.vel_end;.conjugate().normalized()
+                                        
+                                                    kf_output.P_ = MD(24,24)::Identity() * INIT_COV;
+                                                }
+                                            }
+                                        }
+                                        p_nmea->nmea_msg.pop();
+                                        if(!p_nmea->nmea_msg.empty())
+                                        {
+                                            nmea_cur = p_nmea->nmea_msg.front();
+                                        }
+                                        else
+                                        {
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (flg_reset)
+                                {
+                                    break;
+                                }
+                                double dt = time_current - time_predict_last_const;
+                                {
+                                    double dt_cov = time_current - time_update_last;
+                                    if (dt_cov > 0.0)
+                                    {
+                                        // kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                        time_update_last = time_current;
+                                    }
+                                    // kf_output.predict(dt, Q_output, input_in, true, false);
+                                    if (GNSS_ENABLE)   p_gnss->pre_integration->push_back(dt, acc_avr_norm, angvel_avr); // acc_avr_norm, angvel_avr); // propagate(dt, acc, gyr);
+                                    if (NMEA_ENABLE)   p_nmea->pre_integration->push_back(dt, acc_avr_norm, angvel_avr); // acc_avr_norm, angvel_avr); // propagate(dt, acc, gyr);
+                                }
+
+                                time_predict_last_const = time_current;
+
+                                angvel_avr<<imu_next.angular_velocity.x, imu_next.angular_velocity.y, imu_next.angular_velocity.z;
+                                if (nolidar) kf_output.x_.omg = angvel_avr;
+                                acc_avr   <<imu_next.linear_acceleration.x, imu_next.linear_acceleration.y, imu_next.linear_acceleration.z; 
+                                acc_avr_norm = acc_avr * G_m_s2 / acc_norm;
+                                kf_output.update_iterated_dyn_share_IMU();// update with imu
+                                imu_deque.pop_front();
+                                if (imu_deque.empty()) break;
+                                imu_last = imu_next;
+                                imu_next = *(imu_deque.front());
+                            }
+                            else// is_first_frame
+                            {
+                                imu_deque.pop_front();
+                                if (imu_deque.empty()) break;
+                                imu_last = imu_next;
+                                imu_next = *(imu_deque.front());
+                            }
+                        }
                     }
                 }
-            }
+            }// end no ponts
             
             /******* Publish odometry downsample *******/
             if (!publish_odometry_without_downsample)
             {
-                publish_odometry(pubOdomAftMapped);
+                publish_odometry(pubOdomAftMapped);// lidar_end_time
+              
+                const Eigen::Vector3d &p = kf_output.x_.pos;
+                const Eigen::Vector3d &P = p_gnss->anc_ecef;
+                Eigen::Quaterniond q(kf_output.x_.rot);
+                Eigen::Quaterniond R(p_gnss->R_ecef_enu);
+                q.normalize();
+                R.normalize();
+                fout_odom << setw(20) << time_predict_last_const << " " << p.x() << " " << p.y() << " " << p.z() <<" "
+                << q.x() << " " << q.y() << " " << q.z() << " " << q.w() << std::endl;
+                fout_extrinsic << setw(20) << time_predict_last_const << " " << P.x() << " " << P.y() << " " << P.z() <<" "
+                << R.x() << " " << R.y() << " " << R.z() << " " << R.w() << std::endl;
             }
 
             /*** add the feature points to map ***/
@@ -1759,12 +1779,12 @@ int main(int argc, char** argv)
 
             t5 = omp_get_wtime();
             /******* Publish points *******/
-            if (path_en)                         publish_path(pubPath);
-            if (scan_pub_en || pcd_save_en)      publish_frame_world(pubLaserCloudFullRes);
-            if (scan_pub_en && scan_body_pub_en) publish_frame_body(pubLaserCloudFullRes_body);
+            if (path_en)                         publish_path(pubPath);// true
+            if (scan_pub_en || pcd_save_en)      publish_frame_world(pubLaserCloudFull);// true
+            if (scan_pub_en && scan_body_pub_en) publish_frame_body(pubLaserCloudFull_body);// false
             
             /*** Debug variables Logging ***/
-            if (runtime_pos_log)
+            if (runtime_pos_log)// false
             {
                 frame_num ++;
                 aver_time_consu = aver_time_consu * (frame_num - 1) / frame_num + (t5 - t0) / frame_num;
@@ -1782,7 +1802,7 @@ int main(int argc, char** argv)
                         }
                         euler_cur = SO3ToEuler(kf_output.x_.rot);
                         fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " " << kf_output.x_.pos.transpose() << " " << euler_cur.transpose() << " " << kf_output.x_.vel.transpose() \
-                        <<" "<<state_out.omg.transpose()<<" "<<state_out.acc.transpose()<<" "<<state_out.gravity.transpose()<<" "<<state_out.bg.transpose()<<" "<<state_out.ba.transpose() << endl;
+                        <<" "<<state_out.omg.transpose()<<" "<<state_out.acc.transpose()<<" "<<state_out.gravity.transpose()<<" "<<state_out.bg.transpose()<<" "<<state_out.ba.transpose() << std::endl;
                     }
                 }
             }
@@ -1791,6 +1811,8 @@ int main(int argc, char** argv)
         loop_rate.sleep();
     }
     fout_out.close();
+    fout_extrinsic.close();
+    fout_odom.close();
     //--------------------------save map-----------------------------------
     /* 1. make sure you have enough memories
     /* 2. noted that pcd save will influence the real-time performences **/
@@ -1801,8 +1823,8 @@ int main(int argc, char** argv)
         pcl::PCDWriter pcd_writer;
         pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
     }
-    // if (GNSS_ENABLE || NMEA_ENABLE)
-    {
+
+    {// cout_state_to_file --> est_pose time_frame enu frame
         Eigen::Matrix3d enu_rot = ecef2rotation(first_pvt_used);
         for (int i = 0; i < time_frame.size(); i++)
         {
@@ -1811,11 +1833,11 @@ int main(int argc, char** argv)
             {
                 Eigen::Vector3d ecef_r = enu_rot * est_poses[i] + first_pvt_used;
                 Eigen::Vector3d pos_enu = ecef2enu(first_lla_anc, ecef_r - first_pvt_anc);
-                fout_global << setw(20) << time_frame[i] - ppp_ecef[0][0] + 18.0 << " " << pos_enu.transpose() << endl; //"\n"; // p_gnss->pvt_time[0] + 18.0
+                fout_global << setw(20) << time_frame[i] - ppp_ecef[0][0] + 18.0 << " " << pos_enu.transpose() << std::endl; //"\n"; // p_gnss->pvt_time[0] + 18.0
             }
             else
             {
-                fout_global << setw(20) << time_frame[i] - time_frame[0] << " " << est_poses[i].transpose() << endl; // << " " << local_poses[i].transpose() << " " << euler_ext.transpose() << endl; //"\n"; // p_gnss->pvt_time[0] + 18.0
+                fout_global << setw(20) << time_frame[i] - time_frame[0] << " " << est_poses[i].transpose() << std::endl; // << " " << local_poses[i].transpose() << " " << euler_ext.transpose() << endl; //"\n"; // p_gnss->pvt_time[0] + 18.0
                 // fout_global << setw(20) << time_frame[i] - ppp_ecef[0][0] + 18.0 << " " << est_poses[i].transpose() << endl; //"\n"; // p_gnss->pvt_time[0] + 18.0
             }
             // printf("time: %f, pos: %f %f %f\n", ppp_ecef[0][0] + 18.0, est_poses[i](0), est_poses[i](1), est_poses[i](2));
@@ -1824,16 +1846,16 @@ int main(int argc, char** argv)
         fout_global.close();
     }
 
-    for (int i = 0; i < p_gnss->pvt_time.size(); i++)
+    for (int i = 0; i < p_gnss->pvt_time.size(); i++)// inputpvt_ecef/lla
     {
         fout_rtk << setw(20) << p_gnss->pvt_time[i] - p_gnss->pvt_time[0] << " " << p_gnss->pvt_holder[i].transpose() << " " << p_gnss->diff_holder[i] << " " << p_gnss->float_holder[i] << endl; // "\n";
     }
     fout_rtk.close();
     #ifdef process_ppp
-    for (int i = 0; i < ppp_ecef.size(); i++)
+    for (int i = 0; i < ppp_ecef.size(); i++)// PPPfromTXT GPS Time
     {
         Eigen::Vector3d pos_enu = ecef2enu(p_gnss->first_lla_pvt, ppp_ecef[i].segment<3>(1) - p_gnss->first_xyz_ecef_pvt);
-        fout_ppp << setw(20) << ppp_ecef[i][0] - ppp_ecef[0][0] << " " << pos_enu.transpose() << endl;
+        fout_ppp << setw(20) << ppp_ecef[i][0] - ppp_ecef[0][0] << " " << pos_enu.transpose() << std::endl;
     }
     fout_ppp.close();
     #endif

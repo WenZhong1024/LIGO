@@ -110,13 +110,13 @@ public:
 	esekf(const state &x = state(),
 		const cov  &P = cov::Identity()): x_(x), P_(P){};
 
-	void init_dyn_share_modified_2h(processModel f_in, processMatrix1 f_x_in, measurementModel_dyn_share_modified_cov h_dyn_share_in1, measurementModel_dyn_share_modified_cov h_dyn_share_in3)
-	{
+	void init_dyn_share_modified_2h(processModel f_in, processMatrix1 f_x_in, measurementModel_dyn_share_modified_cov h_dyn_share_in1, measurementModel_dyn_share_modified h_dyn_share_in2)
+	{//unused
 		f = f_in;
 		f_x = f_x_in;
 		// f_w = f_w_in;
 		h_dyn_share_modified_1 = h_dyn_share_in1;
-		h_dyn_share_modified_3 = h_dyn_share_in3;
+		h_dyn_share_modified_2 = h_dyn_share_in2;
 		maximum_iter = 1;
 		x_.build_S2_state();
 		x_.build_SO3_state();
@@ -137,7 +137,7 @@ public:
 		x_.build_S2_state();
 		x_.build_SO3_state();
 		x_.build_vect_state();
-		x_.build_SEN_state();
+		x_.build_SEN_state();//？？？
 	}
 
 	// iterated error state EKF propogation
@@ -145,13 +145,13 @@ public:
 		if (predict_state)
 		{
 			flatted_state f_ = f(x_, i_in);
-			x_.oplus(f_, dt);
+			x_.oplus(f_, dt);// 公式（3）24*1
 		}
 
 		if (prop_cov)
 		{
 			cov f_x_ = f_x(x_, i_in, dt);
-			P_ = f_x_ * P_ * (f_x_).transpose() + Q * (dt * dt);
+			P_ = f_x_ * P_ * (f_x_).transpose() + Q * (dt * dt);// 公式（10）24*24
 		}
 	}
 
@@ -177,7 +177,7 @@ public:
 			Matrix<scalar_type, n, Eigen::Dynamic> PHT;
 			Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> HPHT;
 			Matrix<scalar_type, n, Eigen::Dynamic> K_;
-			if(n > dof_Measurement)
+			if(n > dof_Measurement)// 状态维数与测量维数
 			{
 				PHT = P_. template block<n, 6>(0, 0) * h_x.transpose();
 				HPHT = h_x * PHT.topRows(6);
@@ -272,25 +272,25 @@ public:
 		return;
 	}
 	
-	void update_iterated_dyn_share_GNSS() {
+	void update_iterated_dyn_share_GNSS() {// 使用图优化后的结果对滤波器预测状态进行更新？
 		
-		dyn_share_modified<scalar_type> dyn_share;
-		for(int i=0; i<maximum_iter; i++)
+		dyn_share_modified<scalar_type> dyn_share;// 观测模型缓存结构体
+		for(int i=0; i<maximum_iter; i++)// 1
 		{
 			dyn_share.valid = true;
-			h_dyn_share_modified_3(x_, P_.template block<3, 3>(0, 0), P_. template block<3, 3>(3, 3), dyn_share);
+			h_dyn_share_modified_3(x_, P_.template block<3, 3>(0, 0), P_. template block<3, 3>(3, 3), dyn_share);// 测量模型h_gnss z_gnss
 
 			// Matrix<scalar_type, 9, 1> z = dyn_share.z_GNSS;
 		
 			// Matrix<double, 6, 6> Hsub_T = dyn_share.h_GNSS.transpose();
-			Matrix<double, n, 1> solution;
+			Matrix<double, n, 1> solution;// n=24
 			Matrix<double, n, 6> PHT;
 			Matrix<double, n, 6> K;
 			Matrix<double, 6, 6> HPHT;
 			Matrix<double, n, 6> KH;
 			// KH.setZero();
 			
-			{
+			{// 利用 H 的稀疏结构手写 block
 				PHT.template block<n, 1>(0, 0) = P_.template block<n, 1>(0, 0) * dyn_share.h_GNSS(0, 0); // Hsub_T;
 				PHT.template block<n, 1>(0, 1) = P_.template block<n, 1>(0, 1) * dyn_share.h_GNSS(1, 1); // Hsub_T;
 				PHT.template block<n, 1>(0, 2) = P_.template block<n, 1>(0, 2) * dyn_share.h_GNSS(2, 2); // Hsub_T;

@@ -236,7 +236,7 @@ struct SO3 : public Eigen::Matrix<_scalar, 3, 3> {
 	}
 
 	// void hat(MTK::vectview<const scalar, DOF>& v, Eigen::Matrix<scalar, 3, 3> &res) {
-	void hat(Eigen::VectorXd& v, Eigen::MatrixXd &res) {
+	void hat(Eigen::VectorXd& v, Eigen::MatrixXd &res) {//the skew-symmetric matric
 		Eigen::Matrix<double, 3, 3> hatv;
 		hatv << 0, -v[2], v[1],
 			v[2], 0, -v[0],
@@ -266,9 +266,9 @@ struct SO3 : public Eigen::Matrix<_scalar, 3, 3> {
 		double squaredNorm = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
 		double norm = std::sqrt(squaredNorm);
 		if(norm < MTK::tolerance<scalar>()){
-			res = Eigen::Matrix<scalar, 3, 3>::Identity();
+			res = Eigen::Matrix<scalar, 3, 3>::Identity();//认为旋转增量为零
 		}
-		else{
+		else{//旋转矩阵对旋转增量的右侧雅可比矩阵
 			res = Eigen::Matrix<scalar, 3, 3>::Identity() - (1 - std::cos(norm)) / squaredNorm * hat_v + (1 - std::sin(norm) / norm) / squaredNorm * hat_v * hat_v;
 		}
 		// return res;

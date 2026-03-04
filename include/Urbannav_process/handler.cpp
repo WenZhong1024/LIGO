@@ -701,7 +701,7 @@ void GtfromTXT_LIVOX(const std::string &gt_filepath, std::vector<Eigen::Vector4d
 
     while(std::getline(gt_file, line))
     {
-        if (line.find("%") != std::string::npos) continue;
+        if (line.find("%") != std::string::npos) continue;//如果当前行包含 %，则跳过这一行
 
         std::stringstream ss(line);
         std::string token;
@@ -743,6 +743,6 @@ void GtfromTXT_LIVOX(const std::string &gt_filepath, std::vector<Eigen::Vector4d
         // gt_vec.segment<3>(1) = geo2ecef(gt_vec.segment<3>(1));
         gt.push_back(gt_vec);
     }
-    std::cout << "gt size:" << gt.size() << std::endl;  
+    std::cout << "gt size:" << gt.size() << std::endl;  //读取到的数据条目数
     gt_file.close();
 }

@@ -59,15 +59,15 @@ bool GNSSLIInitializer::coarse_localization(Eigen::Matrix<double, 7, 1> &result)
         std::copy(gnss_meas_buf[i].begin(), gnss_meas_buf[i].end(), std::back_inserter(accum_obs));
         std::copy(gnss_ephem_buf[i].begin(), gnss_ephem_buf[i].end(), std::back_inserter(accum_ephems));
     }
-    Eigen::Matrix<double, 7, 1> xyzt = Psr_pos(accum_obs, accum_ephems, iono_params);
+    Eigen::Matrix<double, 7, 1> xyzt = Psr_pos(accum_obs, accum_ephems, iono_params);// 迭代加权最小二乘（Iterative WLS）求解 接收机位置 + 多系统接收机钟差
     // cout << "check 68:" << iono_params[0] << ";" << iono_params[7] << ";" << satsys(accum_obs[0]->sat, NULL) << ";" << xyzt.transpose() << endl;
-    if (xyzt.topLeftCorner<3, 1>().norm() == 0)
+    if (xyzt.topLeftCorner<3, 1>().norm() == 0)// 判断是否“解算失败”
     {
         std::cerr << "Failed to obtain a rough reference location.\n";
         return false;
     }
 
-    for (uint32_t k_ = 0; k_ < 4; ++k_)
+    for (uint32_t k_ = 0; k_ < 4; ++k_)// 钟差“清零”，如果某系统钟差估计量级 < 1 m，该系统根本没被观测
     {
         if (fabs(xyzt(k_+3)) < 1)
             xyzt(k_+3) = 0;          // not observed yet
@@ -303,17 +303,17 @@ bool GNSSLIInitializer::yaw_refinement(const std::vector<Eigen::Vector3d> &local
         xyzt.setZero();
         double dx_norm = 1.0;
         uint32_t num_iter = 0;
-        while(num_iter < MAX_ITER_PVT && dx_norm > EPSILON_PVT)
+        while(num_iter < MAX_ITER_PVT && dx_norm > EPSILON_PVT)// GNSS 伪距单点定位（PVT）非线性最小二乘迭代求解器
         {
             Eigen::VectorXd b;
             Eigen::MatrixXd G;
             std::vector<Eigen::Vector2d> atmos_delay;
             std::vector<Eigen::Vector2d> all_sv_azel;
-            psr_res(xyzt, valid_obs, all_sat_states, iono_params, b, G, atmos_delay, all_sv_azel);
+            psr_res(xyzt, valid_obs, all_sat_states, iono_params, b, G, atmos_delay, all_sv_azel);// 构造伪距残差模型，输出设计矩阵，残差向量，大气延迟和方位角
             std::vector<uint32_t> good_idx;
             // Eigen::VectorXd outlier = (G*xyzt + b).array().abs();
             // double mean_outlier = outlier.mean();
-            for (uint32_t i = 0; i < valid_obs.size(); ++i)
+            for (uint32_t i = 0; i < valid_obs.size(); ++i)// 观测筛选
             {
                 // printf("outlier: %f,%f\n", outlier(i) - mean_outlier, outlier(i));
                 // if (fabs(outlier(i) - mean_outlier) > 1000000) // 3.0*sqrt(G.row(i).norm()))
@@ -331,7 +331,7 @@ bool GNSSLIInitializer::yaw_refinement(const std::vector<Eigen::Vector3d> &local
             }
             int sys_mask[4] = {0, 0, 0, 0};
             // for (uint32_t i = 0; i < valid_obs.size(); ++i)
-            for (uint32_t i = 0; i < good_idx.size(); ++i)
+            for (uint32_t i = 0; i < good_idx.size(); ++i)// 多系统钟差可观测性处理
             {
                 const uint32_t obs_sys = satsys(valid_obs[good_idx[i]]->sat, NULL);
                 sys_mask[sys2idx.at(obs_sys)] = 1;
@@ -345,7 +345,7 @@ bool GNSSLIInitializer::yaw_refinement(const std::vector<Eigen::Vector3d> &local
 
             Eigen::MatrixXd good_G(good_num+num_extra_constraint, 7);
             Eigen::VectorXd good_b(good_num+num_extra_constraint);
-            Eigen::MatrixXd good_W(good_num+num_extra_constraint, good_num+num_extra_constraint);
+            Eigen::MatrixXd good_W(good_num+num_extra_constraint, good_num+num_extra_constraint);// 观测权重矩阵，观测噪声协方差矩阵的逆
             good_W.setZero();
             for (uint32_t i = 0; i < good_num; ++i)
             {
@@ -354,7 +354,7 @@ bool GNSSLIInitializer::yaw_refinement(const std::vector<Eigen::Vector3d> &local
                 good_G.row(i) = G.row(origin_idx);
                 good_b(i) = b(origin_idx);
                 // compose weight
-                const double sin_el = sin(all_sv_azel[origin_idx].y());
+                const double sin_el = sin(all_sv_azel[origin_idx].y());// 高度角加权
                 double weight = sin_el*sin_el; //*sin_el*sin_el;
                 // cout << "weight:" << weight << endl;
                 int l1_idx = -1;
@@ -374,7 +374,7 @@ bool GNSSLIInitializer::yaw_refinement(const std::vector<Eigen::Vector3d> &local
             }
             uint32_t tmp_count = good_num;
             // add extra pseudo measurement to contraint unobservable clock bias
-            for (size_t k_ = 0; k_ < 4; ++k_)
+            for (size_t k_ = 0; k_ < 4; ++k_)// 人为加“伪观测”，权重很大
             {
                 if (!sys_mask[k_])
                 {
@@ -387,14 +387,14 @@ bool GNSSLIInitializer::yaw_refinement(const std::vector<Eigen::Vector3d> &local
             }
 
             // ready for solving
-            Eigen::VectorXd dx = -(good_G.transpose()*good_W*good_G).inverse() * good_G.transpose() * good_W * good_b;
-            if (dx_norm > 1e12)
+            Eigen::VectorXd dx = -(good_G.transpose()*good_W*good_G).inverse() * good_G.transpose() * good_W * good_b;// 求解：标准 WLS 正规方程
+            if (dx_norm > 1e12)// 发散保护
             {
                 xyzt.setZero();
                 return xyzt;
             }
             dx_norm = dx.norm(); // / dx.cols();
-            xyzt += dx;
+            xyzt += dx;// 迭代更新
             // LOG(INFO) << "cov is \n" << (G.transpose()*W*G).inverse();
             ++num_iter;
         }

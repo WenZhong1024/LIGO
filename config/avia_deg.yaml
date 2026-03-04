@@ -43,7 +43,7 @@ gnss:
     ephem_file_name: " "
     obs_from_rinex: false              # true: read gnss obs (e.g., pseudo range, doppler, carrier-phase) from rinex. false: get obs from rosbag
     pvt_is_gt: false            # true: the rtk (ground truth) is solved online and saved in /ublox_driver/receiver_pvt topic. false: read rtk from local file  
-    gt_file_name: "gt_deg2.txt"
+    gt_file_name: "gt_deg1.txt"
     gt_file_type: 1                    # 1: livox, 2: urban, 3: m2dgr
     outlier_rejection: true            # true: use robust function for gnss factors
     psr_dopp_weight: 1 # 10
@@ -89,7 +89,7 @@ nmea:
     pos_noise: 1 # factor cov for position factors
     nmea_weight: 1000.0 
     nmea_local_time_diff: 18.0 # 27.062 # difference between PPP solution and local time (s)
-    ppp_file_name: "deg2.pos" # "deg2.pos" # ""
+    ppp_file_name: "deg1.pos" # "deg2.pos" # ""
     ppp_anc: [3959058.559396, -87615.730649, 4983325.235812] # logo 
              # [-2152900.934855,4380649.467661,4091851.462459] # bri 
              # [-2169505.899002,4385241.855870,4078231.236204] # out  

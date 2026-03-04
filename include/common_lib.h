@@ -61,7 +61,7 @@ typedef MTK::S2<double, 98090, 10000, 1> S2;
 typedef MTK::vect<1, double> vect1;
 typedef MTK::vect<2, double> vect2;
 
-MTK_BUILD_MANIFOLD(state_output,
+MTK_BUILD_MANIFOLD(state_output,//定义复合类型
 ((vect3, pos))
 ((SO3, rot))
 ((vect3, vel))
@@ -159,7 +159,7 @@ T calc_dist(Eigen::Vector3d p1, PointType p2){
 }
 
 template<typename T>
-std::vector<int> time_compressing(const PointCloudXYZI::Ptr &point_cloud)
+std::vector<int> time_compressing(const PointCloudXYZI::Ptr &point_cloud)// point number at the same time point
 {
   int points_size = point_cloud->points.size();
   int j = 0;
@@ -222,7 +222,7 @@ bool esti_normvector(Matrix<T, 3, 1> &normvec, const PointVector &point, const T
 }
 
 template<typename T>
-bool esti_plane(Matrix<T, 4, 1> &pca_result, const PointVector &point, const T &threshold)
+bool esti_plane(Matrix<T, 4, 1> &pca_result, const PointVector &point, const T &threshold)//最小二乘法 估计给定点云的最佳拟合平面
 {
     Matrix<T, NUM_MATCH_POINTS, 3> A;
     Matrix<T, NUM_MATCH_POINTS, 1> b;
@@ -237,15 +237,15 @@ bool esti_plane(Matrix<T, 4, 1> &pca_result, const PointVector &point, const T &
         A(j,2) = point[j].z;
     }
 
-    Matrix<T, 3, 1> normvec = A.colPivHouseholderQr().solve(b);
+    Matrix<T, 3, 1> normvec = A.colPivHouseholderQr().solve(b);//列主元的 QR 分解 求解线性方程组 A * normvec = b
 
     T n = normvec.norm();
-    pca_result(0) = normvec(0) / n;
+    pca_result(0) = normvec(0) / n;//归一化法向量
     pca_result(1) = normvec(1) / n;
     pca_result(2) = normvec(2) / n;
     pca_result(3) = 1.0 / n;
 
-    for (int j = 0; j < NUM_MATCH_POINTS; j++)
+    for (int j = 0; j < NUM_MATCH_POINTS; j++)//检查每个点与平面的距离
     {
         if (fabs(pca_result(0) * point[j].x + pca_result(1) * point[j].y + pca_result(2) * point[j].z + pca_result(3)) > threshold)
         {

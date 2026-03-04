@@ -185,7 +185,7 @@ class IntegrationBase
         midPointIntegration(_dt, acc_0, gyr_0, _acc_1, _gyr_1, delta_p, delta_q, delta_v,
                             linearized_ba, linearized_bg,
                             result_delta_p, result_delta_q, result_delta_v,
-                            result_linearized_ba, result_linearized_bg, 1);
+                            result_linearized_ba, result_linearized_bg, 1);// 根据加速度和角速度计算物体的位移、速度和旋转增量
 
         //checkJacobian(_dt, acc_0, gyr_0, acc_1, gyr_1, delta_p, delta_q, delta_v,
         //                    linearized_ba, linearized_bg);
@@ -193,7 +193,7 @@ class IntegrationBase
         delta_q = result_delta_q;
         delta_v = result_delta_v;
         linearized_ba = result_linearized_ba;
-        linearized_bg = result_linearized_bg;
+        linearized_bg = result_linearized_bg;// 更新状态
         // delta_q.normalize();
         sum_dt += dt;
         acc_0 = acc_1;

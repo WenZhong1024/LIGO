@@ -58,7 +58,7 @@ std::vector<M3D> crossmat_list;
 int effct_feat_num = 0;
 int k = 0;
 int idx = -1;
-esekfom::esekf<state_output, 24, input_ikfom> kf_output;
+esekfom::esekf<state_output, 24, input_ikfom> kf_output;//将用于进行状态估计或滤波操作
 double G_m_s2 = 9.81;
 input_ikfom input_in;
 V3D angvel_avr, acc_avr, acc_avr_norm;
@@ -67,7 +67,7 @@ V3D Lidar_T_wrt_IMU(Zero3d);
 M3D Lidar_R_wrt_IMU(Eye3d);
 int scan_count = 0;
 
-Eigen::Matrix<double, 19, 19> process_noise_cov_input()
+Eigen::Matrix<double, 19, 19> process_noise_cov_input()//
 {
 	Eigen::Matrix<double, 19, 19> cov;
 	cov.setZero();
@@ -90,19 +90,19 @@ Eigen::Matrix<double, 24, 24> process_noise_cov_output()
 	return cov;
 }
 
-Eigen::Matrix<double, 24, 1> get_f_output(state_output &s, const input_ikfom &in)
+Eigen::Matrix<double, 24, 1> get_f_output(state_output &s, const input_ikfom &in)// 包括速度（G）、角速度（I）和加速度（I-G），对应公式（4）状态预测
 {
 	Eigen::Matrix<double, 24, 1> res = Eigen::Matrix<double, 24, 1>::Zero();
 	vect3 a_inertial = s.rot * s.acc; // .normalized()
 	for(int i = 0; i < 3; i++ ){
 		res(i) = s.vel[i];
 		res(i + 3) = s.omg[i]; 
-		res(i + 6) = a_inertial[i] + s.gravity[i]; 
+		res(i + 6) = a_inertial[i] + s.gravity[i]; // local --> global
 	}
 	return res;
 }
 
-Eigen::Matrix<double, 24, 24> df_dx_output(state_output &s, const input_ikfom &in, double delta_t)
+Eigen::Matrix<double, 24, 24> df_dx_output(state_output &s, const input_ikfom &in, double delta_t)// 协方差预测
 {
 	Eigen::Matrix<double, 24, 24> cov = Eigen::Matrix<double, 24, 24>::Identity();
 
@@ -111,7 +111,7 @@ Eigen::Matrix<double, 24, 24> df_dx_output(state_output &s, const input_ikfom &i
 	Eigen::Vector3d delta_theta = s.omg * delta_t;
 	Eigen::VectorXd delta_theta_ = delta_theta;
 	delta_R = SO3::exp(delta_theta);
-	delta_R.Jacob_right(delta_theta_, Jacob);
+	delta_R.Jacob_right(delta_theta_, Jacob);////旋转矩阵对旋转增量的右侧雅可比矩阵
 
 	cov.template block<3, 3>(0, 6) = Eigen::Matrix3d::Identity() * delta_t;
 	cov.template block<3, 3>(6, 3) = -s.rot * MTK::hat(s.acc) * delta_t; // .normalized().toRotationMatrix()
@@ -125,9 +125,9 @@ Eigen::Matrix<double, 24, 24> df_dx_output(state_output &s, const input_ikfom &i
 	return cov;
 }
 
-void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)
+void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)//构造 EKF 所需的观测模型
 {
-	bool match_in_map = false;
+	bool match_in_map = false;//unused
 	VF(4) pabcd;
 	pabcd.setZero();
 	normvec->resize(time_seq[k]);
@@ -143,7 +143,7 @@ void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_
 		p_world << point_world_j.x, point_world_j.y, point_world_j.z;
 		{
 			auto &points_near = Nearest_Points[idx+j+1];
-            ivox_->GetClosestPoint(point_world_j, points_near, NUM_MATCH_POINTS); // 
+            ivox_->GetClosestPoint(point_world_j, points_near, NUM_MATCH_POINTS); // search five closest points
 			if ((points_near.size() < NUM_MATCH_POINTS)) // || pointSearchSqDis[NUM_MATCH_POINTS - 1] > 5)
 			{
 				point_selected_surf[idx+j+1] = false;
@@ -155,8 +155,8 @@ void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_
 				{
 					float pd2 = fabs(pabcd(0) * point_world_j.x + pabcd(1) * point_world_j.y + pabcd(2) * point_world_j.z + pabcd(3));
 					
-					if (effect_num_k > 0) continue;
-					if (p_norm > match_s * pd2 * pd2)
+					if (effect_num_k > 0) continue;//只选一个最有效点（逐点更新）
+					if (p_norm > match_s * pd2 * pd2)//点越远，对距离误差越不敏感
 					{
 						point_selected_surf[idx+j+1] = true;
 						normvec->points[j].x = pabcd(0);
@@ -199,7 +199,7 @@ void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_
 				V3D A(point_crossmat * C);
 
 				if (std::fabs(norm_vec(2)) > 0.9) A = A.normalized(); // if (A.norm() > 1.0 && std::fabs(norm_vec(2)) > 0.9) 
-				ekfom_data.h_x.block<1, 6>(m, 0) << norm_vec(0), norm_vec(1), norm_vec(2), VEC_FROM_ARRAY(A); //, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0;
+				ekfom_data.h_x.block<1, 6>(m, 0) << norm_vec(0), norm_vec(1), norm_vec(2), VEC_FROM_ARRAY(A); //, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0;点到面雅可比
 			// }
 			ekfom_data.z(m) = -norm_vec(0) * feats_down_world->points[idx+j+1].x -norm_vec(1) * feats_down_world->points[idx+j+1].y -norm_vec(2) * feats_down_world->points[idx+j+1].z-normvec->points[j].intensity;
 			
@@ -211,15 +211,15 @@ void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_
 	if (NMEA_ENABLE) p_nmea->norm_vec_num += effect_num_k;
 }
 
-void h_model_IMU_output(state_output &s, esekfom::dyn_share_modified<double> &ekfom_data)
+void h_model_IMU_output(state_output &s, esekfom::dyn_share_modified<double> &ekfom_data)//把 IMU 当作“约束当前状态是否符合当前平均 IMU 输出”的观测
 {
     std::memset(ekfom_data.satu_check, false, 6);
 	ekfom_data.z_IMU.block<3,1>(0, 0) = angvel_avr - s.omg - s.bg;
 	ekfom_data.z_IMU.block<3,1>(3, 0) = acc_avr * G_m_s2 / acc_norm - s.acc - s.ba;
     ekfom_data.R_IMU << imu_meas_omg_cov, imu_meas_omg_cov, imu_meas_omg_cov, imu_meas_acc_cov, imu_meas_acc_cov, imu_meas_acc_cov;
-	if(check_satu)
+	if(check_satu)//true
 	{
-		if(fabs(angvel_avr(0)) >= 0.99 * satu_gyro)
+		if(fabs(angvel_avr(0)) >= 0.99 * satu_gyro)//EKF 内部的鲁棒限幅参数，用来防止异常 IMU 数据把系统“炸飞”
 		{
 			ekfom_data.satu_check[0] = true; 
 			ekfom_data.z_IMU(0) = 0.0;
@@ -237,7 +237,7 @@ void h_model_IMU_output(state_output &s, esekfom::dyn_share_modified<double> &ek
 			ekfom_data.z_IMU(2) = 0.0;
 		}
 		
-		if(fabs(acc_avr(0)) >= 0.99 * satu_acc)
+		if(fabs(acc_avr(0)) >= 0.99 * satu_acc)//3
 		{
 			ekfom_data.satu_check[3] = true;
 			ekfom_data.z_IMU(3) = 0.0;
@@ -259,7 +259,7 @@ void h_model_IMU_output(state_output &s, esekfom::dyn_share_modified<double> &ek
 
 void h_model_GNSS_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)
 {
-	Eigen::Matrix3d res_R = s.rot.transpose() * p_gnss->state_const_.rot;
+	Eigen::Matrix3d res_R = s.rot.transpose() * p_gnss->state_const_.rot;// state_const_的rot pos vel来自FGO结果
 	Eigen::Vector3d res_r = gtsam::Rot3::Logmap(gtsam::Rot3(res_R));
 	ekfom_data.h_GNSS.setIdentity();
 	// ekfom_data.h_GNSS *= p_gnss->odo_weight;
@@ -268,7 +268,7 @@ void h_model_GNSS_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d
 	// ekfom_data.h_GNSS(0, 0) = 1.5; // p_gnss->odo_weight1; // ekfom_data.h_GNSS(5, 5) = p_gnss->odo_weight6;
 	// ekfom_data.h_GNSS(1, 1) = 1.5; // p_gnss->odo_weight1; // ekfom_data.h_GNSS(5, 5) = p_gnss->odo_weight6;
 	// ekfom_data.h_GNSS(2, 2) = 1.5; // p_gnss->odo_weight1; // ekfom_data.h_GNSS(5, 5) = p_gnss->odo_weight6;
-	ekfom_data.h_GNSS.block<3, 3>(3, 3) = 0.1 * Jacob_right_inv<double>(res_r); // 0.1 *
+	ekfom_data.h_GNSS.block<3, 3>(3, 3) = 0.1 * Jacob_right_inv<double>(res_r); // 0.1 *   降低姿态权重
 	// ekfom_data.h_GNSS.block<1, 3>(3, 3) *= p_gnss->odo_weight4;
 	// ekfom_data.h_GNSS.block<1, 3>(4, 3) *= p_gnss->odo_weight5;
 	// ekfom_data.h_GNSS.block<1, 3>(5, 3) *= p_gnss->odo_weight6;
@@ -277,14 +277,14 @@ void h_model_GNSS_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d
 	// ekfom_data.h_GNSS.block<3, 3>(6, 6) = Eigen::Matrix3d::Zero(); // Jacob_right_inv<double>(res_r); // 
 	// ekfom_data.z_GNSS.block<3, 1>(3, 0) = res_r;
 	// ekfom_data.z_GNSS.block<3, 1>(0, 0) = p_gnss->odo_weight * (p_gnss->state_const_.pos - s.pos); // 
-	ekfom_data.z_GNSS.block<3, 1>(0, 0) = p_gnss->state_const_.pos - s.pos;
+	ekfom_data.z_GNSS.block<3, 1>(0, 0) = p_gnss->state_const_.pos - s.pos;// 位置残差
 	// ekfom_data.z_GNSS(0) *= 1.5;
 	// ekfom_data.z_GNSS(1) *= 1.5;
 	// ekfom_data.z_GNSS(2) *= 1.5;
 	// ekfom_data.z_GNSS(0) = p_gnss->odo_weight1 * (p_gnss->state_const_.pos(0) - s.pos(0)); // 
 	// ekfom_data.z_GNSS(1) = p_gnss->odo_weight2 * (p_gnss->state_const_.pos(1) - s.pos(1)); // 
 	// ekfom_data.z_GNSS(2) = p_gnss->odo_weight3 * (p_gnss->state_const_.pos(2) - s.pos(2)); // 
-	ekfom_data.z_GNSS.block<3, 1>(3, 0) = 0.1 * res_r; // s.rot.transpose() * p_gnss->state_.rot; // 0.1 *
+	ekfom_data.z_GNSS.block<3, 1>(3, 0) = 0.1 * res_r; // s.rot.transpose() * p_gnss->state_.rot; // 0.1 * 降低姿态权重 姿态残差
 	// ekfom_data.z_GNSS(3) *= p_gnss->odo_weight4; // s.rot.transpose() * p_gnss->state_.rot; //  
 	// ekfom_data.z_GNSS(4) *= p_gnss->odo_weight5; // s.rot.transpose() * p_gnss->state_.rot; //  
 	// ekfom_data.z_GNSS(5) *= p_gnss->odo_weight6; // s.rot.transpose() * p_gnss->state_.rot; //  
@@ -322,9 +322,9 @@ void h_model_GNSS_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d
 	ekfom_data.M_Noise = gnss_ekf_noise; // > max_err? gnss_ekf_noise : max_err;
 }
 
-void h_model_NMEA_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)
+void h_model_NMEA_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)//在SO(3)上定义姿态残差、用右雅可比逆线性化的NMEA EKF观测模型
 {
-	Eigen::Matrix3d res_R = s.rot.transpose() * p_nmea->state_const_.rot;
+	Eigen::Matrix3d res_R = s.rot.transpose() * p_nmea->state_const_.rot;//SO(3) 上标准的姿态残差定义
 	Eigen::Vector3d res_r = gtsam::Rot3::Logmap(gtsam::Rot3(res_R));
 	ekfom_data.h_NMEA.setIdentity();
 	// ekfom_data.h_GNSS *= p_gnss->odo_weight;
@@ -333,7 +333,7 @@ void h_model_NMEA_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d
 	// ekfom_data.h_GNSS(0, 0) = 1.5; // p_gnss->odo_weight1; // ekfom_data.h_GNSS(5, 5) = p_gnss->odo_weight6;
 	// ekfom_data.h_GNSS(1, 1) = 1.5; // p_gnss->odo_weight1; // ekfom_data.h_GNSS(5, 5) = p_gnss->odo_weight6;
 	// ekfom_data.h_GNSS(2, 2) = 1.5; // p_gnss->odo_weight1; // ekfom_data.h_GNSS(5, 5) = p_gnss->odo_weight6;
-	ekfom_data.h_NMEA.block<3, 3>(3, 3) = Jacob_right_inv<double>(res_r); // 0.1 *
+	ekfom_data.h_NMEA.block<3, 3>(3, 3) = Jacob_right_inv<double>(res_r); // 0.1 *  SO(3) 右扰动下，从群到代数的一阶反算映射
 	// ekfom_data.h_GNSS.block<1, 3>(3, 3) *= p_gnss->odo_weight4;
 	// ekfom_data.h_GNSS.block<1, 3>(4, 3) *= p_gnss->odo_weight5;
 	// ekfom_data.h_GNSS.block<1, 3>(5, 3) *= p_gnss->odo_weight6;

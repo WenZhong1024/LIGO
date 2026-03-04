@@ -96,7 +96,7 @@ void GNSSProcess::Reset()
   p_assign->isam = gtsam::ISAM2(parameters);
 }
 
-void GNSSProcess::inputIonoParams(double ts, const std::vector<double> &iono_params) 
+void GNSSProcess::inputIonoParams(double ts, const std::vector<double> &iono_params) // p_assign->latest_gnss_iono_params
 {
   if (iono_params.size() != 8)    return;
 
@@ -106,7 +106,7 @@ void GNSSProcess::inputIonoParams(double ts, const std::vector<double> &iono_par
   std::copy(iono_params.begin(), iono_params.end(), std::back_inserter(p_assign->latest_gnss_iono_params));
 }
 
-void GNSSProcess::inputpvt(double ts, double lat, double lon, double alt, int float_sol, int diff_sol) 
+void GNSSProcess::inputpvt(double ts, double lat, double lon, double alt, int float_sol, int diff_sol) // pvt_time, pyt_holder, enu
 {
   Eigen::Vector3d lla;
   lla << lat, lon, alt;
@@ -127,7 +127,7 @@ void GNSSProcess::inputpvt(double ts, double lat, double lon, double alt, int fl
   float_holder.push_back(float_sol);
 }
 
-void GNSSProcess::inputlla(double ts, double lat, double lon, double alt) // 
+void GNSSProcess::inputlla(double ts, double lat, double lon, double alt) // lla_time, lla_holder, enu
 {
   Eigen::Vector3d lla;
   lla << lat, lon, alt;
@@ -142,17 +142,12 @@ void GNSSProcess::inputlla(double ts, double lat, double lon, double alt) //
   lla_holder.push_back(xyz_enu);
 }
 
-Eigen::Vector3d GNSSProcess::local2enu(Eigen::Matrix3d R_enu_local_, Eigen::Vector3d anc, Eigen::Vector3d &pos)
+Eigen::Vector3d GNSSProcess::local2enu(Eigen::Matrix3d R_ecef_local_, Eigen::Vector3d anc, Eigen::Vector3d &pos)// local --> ecef --> enu
 {
   Eigen::Vector3d enu_pos;
   if (!nolidar)
   {
-    enu_pos = R_enu_local_ * pos; // - anc_local); // 
-
-    // Eigen::Matrix3d R_ecef_enu_ = ecef2rotation(anc);
-    // Eigen::Vector3d ecef_pos_ = anc + R_ecef_enu_ * enu_pos;
-    Eigen::Vector3d ecef_pos_ = anc + enu_pos;
-    // Eigen::Vector3d lla_pos = ecef2geo(first_xyz_enu_pvt);
+    Eigen::Vector3d ecef_pos_ = anc + R_ecef_local_ * pos;
     enu_pos = ecef2enu(first_lla_pvt, ecef_pos_ - first_xyz_ecef_pvt);
   }
   else
@@ -164,12 +159,12 @@ Eigen::Vector3d GNSSProcess::local2enu(Eigen::Matrix3d R_enu_local_, Eigen::Vect
   return enu_pos;
 }
 
-void GNSSProcess::inputGNSSTimeDiff(const double t_diff) // 
+void GNSSProcess::inputGNSSTimeDiff(const double t_diff) // diff_t_gnss_local
 {
     diff_t_gnss_local = t_diff;
 }
 
-void GNSSProcess::processGNSS(const std::vector<ObsPtr> &gnss_meas, state_output &state)
+void GNSSProcess::processGNSS(const std::vector<ObsPtr> &gnss_meas, state_output &state)// select + align
 {
   std::vector<double>().swap(psr_meas_hatch_filter);
   std::vector<ObsPtr> valid_meas;
@@ -190,26 +185,26 @@ void GNSSProcess::processGNSS(const std::vector<ObsPtr> &gnss_meas, state_output
 
   if (gnss_ready)
   {
-    Eigen::Vector3d pos_gnss = state.pos + state.rot * Tex_imu_r; // .normalized()
-    updateGNSSStatistics(pos_gnss);
+    Eigen::Vector3d pos_gnss = state.pos + state.rot * Tex_imu_r; // .normalized() 
+    updateGNSSStatistics(pos_gnss);// --> ecef_pos
   }
-  p_assign->processGNSSBase(gnss_meas, psr_meas_hatch_filter, valid_meas, valid_ephems, gnss_ready, ecef_pos, last_gnss_time);
+  p_assign->processGNSSBase(gnss_meas, psr_meas_hatch_filter, valid_meas, valid_ephems, gnss_ready, ecef_pos, last_gnss_time);// 载波平滑伪距，周跳检测，方位角与仰角筛选，返回psr_meas_hatch_filter, valid_meas, valid_ephems
   
   if (!gnss_ready)
   {
-    if (valid_meas.size() < 4) return; // right or not? valid_meas.empty() || 
+    if (valid_meas.size() < 4) return; // right or not? valid_meas.empty() ||  4颗才能单点定位
     {
       rot_window[frame_count] = state.rot; //.normalized().toRotationMatrix();
       pos_window[frame_count] = state.pos + state.rot * Tex_imu_r; // .normalized()
       Eigen::Matrix3d omg_skew;
       omg_skew << SKEW_SYM_MATRX(state.omg);
-      vel_window[frame_count] = state.vel + state.rot * omg_skew * Tex_imu_r; // .normalized().toRotationMatrix()
+      vel_window[frame_count] = state.vel + state.rot * omg_skew * Tex_imu_r; // .normalized().toRotationMatrix() GNSS 天线的线速度，刚体旋转引起的“杠杆臂速度补偿
       // vel_window[frame_count] = state.vel;
     }
-    gnss_meas_buf[frame_count] = valid_meas; 
+    gnss_meas_buf[frame_count] = valid_meas; // 只修改了标准差，没有载波平滑
     gnss_ephem_buf[frame_count] = valid_ephems;
     frame_count ++;
-    gnss_ready = GNSSLIAlign();
+    gnss_ready = GNSSLIAlign();// 初始化外参R p dt
     if (gnss_ready)
     {
       ROS_INFO("GNSS Initialization is done");
@@ -224,7 +219,7 @@ void GNSSProcess::processGNSS(const std::vector<ObsPtr> &gnss_meas, state_output
   }
 }
 
-void GNSSProcess::runISAM2opt(void) //
+void GNSSProcess::runISAM2opt(void) // 删除过时的因子以及更新状态估计 delete_variables
 {
   gtsam::FactorIndices delete_factor;
   gtsam::FactorIndices().swap(delete_factor);
@@ -232,10 +227,10 @@ void GNSSProcess::runISAM2opt(void) //
   if (gnss_ready)
   {
     bool delete_happen = false;
-    if (frame_num - frame_delete > delete_thred) // (graph_whole1.size() - index_delete > 4000)
+    if (frame_num - frame_delete > delete_thred) // (graph_whole1.size() - index_delete > 4000) // the window size for GNSS obs 30
     {
       delete_happen = true;
-    while (frame_num - frame_delete > delete_thred) // (graph_whole1.size() - index_delete > 3000)
+    while (frame_num - frame_delete > delete_thred) // (graph_whole1.size() - index_delete > 3000)// frame_num 指向下一帧
     { 
       if (!p_assign->factor_id_frame.empty())       
       {
@@ -244,14 +239,14 @@ void GNSSProcess::runISAM2opt(void) //
         for (size_t i = 0; i < p_assign->factor_id_frame[0].size(); i++)
         {
           {
-            delete_factor.push_back(p_assign->factor_id_frame[0][i]);
+            delete_factor.push_back(p_assign->factor_id_frame[0][i]);// 需要删除的与最旧一帧关联的因子，包括第一帧先验因子
           }
         }
         // index_delete += p_assign->factor_id_frame[0].size();
         }
       
         p_assign->factor_id_frame.pop_front();
-        frame_delete ++;
+        frame_delete ++;// 被删掉的帧
       }
       if (p_assign->factor_id_frame.empty()) break;
     }
@@ -259,24 +254,24 @@ void GNSSProcess::runISAM2opt(void) //
 
     if (delete_happen)
     {
-      p_assign->delete_variables(nolidar, frame_delete, frame_num, id_accumulate, delete_factor);
+      p_assign->delete_variables(nolidar, frame_delete, frame_num, id_accumulate, delete_factor);// 删除指定的因子和变量，增加先验因子R P dt ddt
     }
     else
     {
-      p_assign->isam.update(p_assign->gtSAMgraph, p_assign->initialEstimate);
-      p_assign->gtSAMgraph.resize(0); // will the initialEstimate change?
-      p_assign->initialEstimate.clear();
-      p_assign->isam.update();
+      p_assign->isam.update(p_assign->gtSAMgraph, p_assign->initialEstimate);// 传递给 iSAM2 优化器
+      p_assign->gtSAMgraph.resize(0); // will the initialEstimate change? // 清空当前因子图
+      p_assign->initialEstimate.clear();// 清空初始估计
+      p_assign->isam.update();// 
     }
   }
   else
   {
     p_assign->isam.update(p_assign->gtSAMgraph, p_assign->initialEstimate);
     p_assign->gtSAMgraph.resize(0); // will the initialEstimate change?
-    p_assign->initialEstimate.clear();
+    p_assign->initialEstimate.clear();// 清空初始估计
     p_assign->isam.update();
   }
-  p_assign->isamCurrentEstimate = p_assign->isam.calculateEstimate();
+  p_assign->isamCurrentEstimate = p_assign->isam.calculateEstimate();// iSAM2 内部维护的当前最优解
   
   if (nolidar) // || invalid_lidar)
   {
@@ -284,7 +279,7 @@ void GNSSProcess::runISAM2opt(void) //
                                 p_assign->isamCurrentEstimate.at<gtsam::Vector12>(F(frame_num-1)).segment<3>(9));
   }
   std::map<sat_first, std::map<uint32_t, double[6]>>::iterator it_old;
-  if (!sat2cp.empty())
+  if (!sat2cp.empty())// GNSS 过期载波相位缓存清理
   {
     it_old = sat2cp.begin();
     while (it_old->first.frame_num < frame_delete)
@@ -297,32 +292,32 @@ void GNSSProcess::runISAM2opt(void) //
   }
 }
 
-bool GNSSProcess::GNSSLIAlign()
+bool GNSSProcess::GNSSLIAlign()// gnss_ready setinit runISAM2opt
 {
-  if (frame_count < wind_size + 1) return false;
+  if (frame_count < wind_size + 1) return false;// at least wind_size + 1 valid_meas
   
   for (uint32_t i = 0; i < wind_size; i++)
   {
-    if (time2sec(gnss_meas_buf[i+1][0]->time) - time2sec(gnss_meas_buf[i][0]->time) > 15 * gnss_sample_period) // need IMU to prop
+    if (time2sec(gnss_meas_buf[i+1][0]->time) - time2sec(gnss_meas_buf[i][0]->time) > 15 * gnss_sample_period) // need IMU to prop 检测 GNSS 历元是否发生了严重时间中断
     {
       // if (frame_count == wind_size + 1)
       // {
-        for (uint32_t j = i+1; j < wind_size+1; ++j)
-        {
-          gnss_meas_buf[j-i-1] = gnss_meas_buf[j];
-          gnss_ephem_buf[j-i-1] = gnss_ephem_buf[j];
-          rot_window[j-i-1] = rot_window[j];
-          pos_window[j-i-1] = pos_window[j];
-          vel_window[j-i-1] = vel_window[j];
-        }
-        frame_count -= i+1;
-        for (uint32_t j = frame_count; j < wind_size+1; ++j) // wind_size-i
-        {
-          std::vector<ObsPtr> empty_vec_o;
-          std::vector<EphemBasePtr> empty_vec_e;
-          gnss_meas_buf[j].swap(empty_vec_o);
-          gnss_ephem_buf[j].swap(empty_vec_e); 
-        }             
+      for (uint32_t j = i+1; j < wind_size+1; ++j)
+      {
+        gnss_meas_buf[j-i-1] = gnss_meas_buf[j];
+        gnss_ephem_buf[j-i-1] = gnss_ephem_buf[j];
+        rot_window[j-i-1] = rot_window[j];
+        pos_window[j-i-1] = pos_window[j];
+        vel_window[j-i-1] = vel_window[j];
+      }
+      frame_count -= i+1;
+      for (uint32_t j = frame_count; j < wind_size+1; ++j) // wind_size-i
+      {
+        std::vector<ObsPtr> empty_vec_o;
+        std::vector<EphemBasePtr> empty_vec_e;
+        gnss_meas_buf[j].swap(empty_vec_o);
+        gnss_ephem_buf[j].swap(empty_vec_e); 
+      }             
       // }
       return false;
     }
@@ -330,7 +325,7 @@ bool GNSSProcess::GNSSLIAlign()
 
   std::vector<std::vector<ObsPtr>> curr_gnss_meas_buf;
   std::vector<std::vector<EphemBasePtr>> curr_gnss_ephem_buf;
-  if ((pos_window[wind_size] - pos_window[0]).norm() < 10.0) // && pos_window[0].norm() < 10.0) 
+  if ((pos_window[wind_size] - pos_window[0]).norm() < 10.0) // && pos_window[0].norm() < 10.0) find an anchor
   {
     for (uint32_t i = 0; i < (wind_size+1); ++i)
     {
@@ -345,10 +340,10 @@ bool GNSSProcess::GNSSLIAlign()
     // Eigen::Matrix<double, 3, 1> rough_xyz;
     rough_xyzt.setZero();
     // rough_xyz.setZero();
-    if (!gnss_li_initializer.coarse_localization(rough_xyzt))
+    if (!gnss_li_initializer.coarse_localization(rough_xyzt))// 伪距单点定位
     {
         std::cerr << "Fail to obtain a coarse location.\n";
-        for (uint32_t i = 0; i < (wind_size); ++i)
+        for (uint32_t i = 0; i < (wind_size); ++i)// 滑动窗口 + 重试初始化
         {
           gnss_meas_buf[i] = gnss_meas_buf[i+1];
           gnss_ephem_buf[i] = gnss_ephem_buf[i+1];
@@ -365,7 +360,7 @@ bool GNSSProcess::GNSSLIAlign()
     }
     {
       size_t dt_idx = -1;
-      for (uint32_t k_ = 0; k_ < 4; k_++)
+      for (uint32_t k_ = 0; k_ < 4; k_++)// 找一个“已经被观测到的系统钟差”，作为锚点
       {
         if (fabs(rough_xyzt(3+k_)) > 0)
         {
@@ -392,9 +387,10 @@ bool GNSSProcess::GNSSLIAlign()
         gnss_ephem_buf[frame_count].swap(empty_vec_e);
         return false;
       }
-      anc_local = pos_window[0] - rot_window[0] * Tex_imu_r; // [wind_size]; // ? 
-      yaw_enu_local = 0.0; // -2418165.665753, 5385967.410215, 2405315.115443; // 
-      para_rcv_ddt[0] = 0.0; // 128.0;
+      //anc_local = pos_window[0] - rot_window[0] * Tex_imu_r; // [wind_size]; // ? IMU 局部系原点
+      anc_local = pos_window[0];
+      yaw_enu_local = 0.0; // -2418165.665753, 5385967.410215, 2405315.115443; // yaw 在 静止 / 小运动窗口中不可观
+      para_rcv_ddt[0] = 0.0; // 128.0;// 接收机钟差置零
       // rough_xyz = rough_xyzt.head<3>();
       // if (anc_local.norm() > 100)
       // {
@@ -412,16 +408,16 @@ bool GNSSProcess::GNSSLIAlign()
       //     rough_xyz = rough_xyzt.head<3>();
       //   }
       // }
-      anc_ecef = rough_xyzt.head<3>(); // - anc_local; << -2418181.50, 5385962.29, 2405305.18;
+      anc_ecef = rough_xyzt.head<3>(); // - anc_local; << -2418181.50, 5385962.29, 2405305.18; ecef anchor GNSS 粗定位结果
       R_ecef_enu = ecef2rotation(anc_ecef); // * Eigen::AngleAxisd(yaw_enu_local, Eigen::Vector3d::UnitZ()).matrix(); // * yawAngle; // * pitchAngle * rollAngle; //<< 0.772234, 0.501306, -0.390316,
                       // 0.047633, 0.566933, 0.822386,
-                      // 0.633550, -0.653666, 0.413926; //
-      anc_ecef -= R_ecef_enu * anc_local; // anc_local too large: need initialize yaw
+                      // 0.633550, -0.653666, 0.413926; // 构造 ECEF → ENU 旋转
+      anc_ecef -= R_ecef_enu * anc_local; // anc_local too large: need initialize yaw  // local/enu 原点在 ECEF 中的位置（粗糙）
       // R_ecef_enu = ecef2rotation(anc_ecef); // * Eigen::AngleAxisd(yaw_enu_local, Eigen::Vector3d::UnitZ()).matrix(); // * yawAngle; // * pitchAngle * rollAngle; //<< 0.772234, 0.501306, -0.390316,
-      para_rcv_dt[4*wind_size] = rough_xyzt(3+dt_idx);
+      para_rcv_dt[4*wind_size] = rough_xyzt(3+dt_idx);// 锚点系统钟差
     }
   }
-  else
+  else// ICP anc_ecef R_ecef_enu anc_local yaw_enu_local para_rcv_ddt
   {
     for (uint32_t i = 0; i < (wind_size+1); ++i)
     {
@@ -431,8 +427,8 @@ bool GNSSProcess::GNSSLIAlign()
       //   double freq = L1_freq(gnss_meas_buf[i][j], &freq_idx_); // L1_freq NEEDED
       //   // if (freq_idx_ < 0)   continue; 
       // }
-        curr_gnss_meas_buf.push_back(gnss_meas_buf[i]);
-        curr_gnss_ephem_buf.push_back(gnss_ephem_buf[i]);
+      curr_gnss_meas_buf.push_back(gnss_meas_buf[i]);
+      curr_gnss_ephem_buf.push_back(gnss_ephem_buf[i]);
       // }
 
       GNSSLIInitializer gnss_li_initializer(curr_gnss_meas_buf, curr_gnss_ephem_buf, p_assign->latest_gnss_iono_params);
@@ -442,9 +438,9 @@ bool GNSSProcess::GNSSLIAlign()
       Eigen::Matrix<double, 3, 1> rough_xyz;
       rough_xyzt.setZero();
       rough_xyz.setZero();
-      if (!gnss_li_initializer.coarse_localization(rough_xyzt))
+      if (!gnss_li_initializer.coarse_localization(rough_xyzt))// 伪距单点定位
       {
-        for (uint32_t j = i; j < wind_size; ++j)
+        for (uint32_t j = i; j < wind_size; ++j)// 滑动窗口
         {
           gnss_meas_buf[j] = gnss_meas_buf[j+1];
           gnss_ephem_buf[j] = gnss_ephem_buf[j+1];
@@ -463,7 +459,7 @@ bool GNSSProcess::GNSSLIAlign()
         return false;   
       }
       size_t dt_idx = -1;
-      for (uint32_t k_ = 0; k_ < 4; k_++)
+      for (uint32_t k_ = 0; k_ < 4; k_++)// 找一个“已经被观测到的系统钟差”
       {
         if (fabs(rough_xyzt(3+k_)) > 0)
         {
@@ -493,6 +489,9 @@ bool GNSSProcess::GNSSLIAlign()
       }
       pos_ecef_window[i] = rough_xyzt.head<3>();
       para_rcv_dt[4*i] = rough_xyzt(3+dt_idx);
+
+      curr_gnss_ephem_buf.clear();
+      curr_gnss_meas_buf.clear();
     }
 
     pcl::PointCloud<pcl::PointXYZ>::Ptr cloud_in (new pcl::PointCloud<pcl::PointXYZ>(wind_size+1, 1));
@@ -547,7 +546,7 @@ bool GNSSProcess::GNSSLIAlign()
     // Eigen::Vector3d pos_nmea(nmea_meas_[0]->pose.pose.position.x, nmea_meas_[0]->pose.pose.position.y, nmea_meas_[0]->pose.pose.position.z);
     anc_ecef = sim_trans.block<3, 1>(0, 3); // icp.getFinalTransformation().template block<3, 1>(0, 3); // pos_trans; // pos_nmea - pos_window[0]; //
     
-    anc_local = Eigen::Vector3d::Zero(); // pos_window[0]; // [WINDOW_SIZE]; // ? 
+    anc_local = Eigen::Vector3d::Zero(); // pos_window[0]; // [WINDOW_SIZE]; // ? // helide obtain the transform directly anchor is the start point
     yaw_enu_local = 0.0; // -2418165.665753, 5385967.410215, 2405315.115443; // 
     para_rcv_ddt[0] = 0.0; // 128.0;
       
@@ -555,14 +554,17 @@ bool GNSSProcess::GNSSLIAlign()
                       // 0.047633, 0.566933, 0.822386, 
                       // 0.633550, -0.653666, 0.413926; //
   }
-    SetInit();
-    frame_num = 1; // frame_count;
-    last_gnss_time = time2sec(gnss_meas_buf[wind_size][0]->time);
-    first_gnss_time = time2sec(gnss_meas_buf[wind_size][0]->time);
+  SetInit();// 向 GTSAM 因子图中注入初始值 + 强先验
+  frame_num = 1; // frame_count;
+  last_gnss_time = time2sec(gnss_meas_buf[wind_size][0]->time);
+  first_gnss_time = time2sec(gnss_meas_buf[wind_size][0]->time);
     // printf("first gnss time: %f", first_gnss_time);
   // }
 
-  for (uint32_t k_ = 1; k_ < wind_size+1; k_++)
+  std::cout << "Initial R_ecef_enu =\n" << R_ecef_enu << std::endl;
+  std::cout << "Initial anc_ecef =\n" << anc_ecef.transpose() << std::endl;
+
+  for (uint32_t k_ = 1; k_ < wind_size+1; k_++)// 彻底清空gnss_meas_buf gnss_ephem_buf并释放内存
   {
     std::vector<ObsPtr>().swap(gnss_meas_buf[k_]);
     std::vector<EphemBasePtr>().swap(gnss_ephem_buf[k_]);
@@ -571,7 +573,7 @@ bool GNSSProcess::GNSSLIAlign()
   return true;
 }
 
-void GNSSProcess::updateGNSSStatistics(Eigen::Vector3d &pos) // delete
+void GNSSProcess::updateGNSSStatistics(Eigen::Vector3d &pos) // delete ecef_pos
 {
   if (!nolidar)
   {
@@ -584,8 +586,8 @@ void GNSSProcess::updateGNSSStatistics(Eigen::Vector3d &pos) // delete
     // }
     // else
     {
-      anc_cur = p_assign->isamCurrentEstimate.at<gtsam::Vector3>(E(0));
-      R_enu_local_ = p_assign->isamCurrentEstimate.at<gtsam::Rot3>(P(0)).matrix();
+      anc_cur = p_assign->isamCurrentEstimate.at<gtsam::Vector3>(E(0));// anc_ecef
+      R_enu_local_ = p_assign->isamCurrentEstimate.at<gtsam::Rot3>(P(0)).matrix();// R_ecef_enu
     }
     Eigen::Vector3d enu_pos = R_enu_local_ * pos; // - anc_local);
     // R_ecef_enu = ecef2rotation(anc_cur);
@@ -598,24 +600,24 @@ void GNSSProcess::updateGNSSStatistics(Eigen::Vector3d &pos) // delete
   }
 }
 
-void GNSSProcess::GnssPsrDoppMeas(const ObsPtr &obs_, const EphemBasePtr &ephem_) 
+void GNSSProcess::GnssPsrDoppMeas(const ObsPtr &obs_, const EphemBasePtr &ephem_) // sv_dt sv_ddt sv_pos sv_vel pr_uura dp_uura
 {
   freq = L1_freq(obs_, &freq_idx);
   LOG_IF(FATAL, freq < 0) << "No L1 observation found.";
 
   uint32_t sys = satsys(obs_->sat, NULL);
-  double tof = obs_->psr[freq_idx] / LIGHT_SPEED;
-  gtime_t sv_tx = time_add(obs_->time, -tof);
+  double tof = obs_->psr[freq_idx] / LIGHT_SPEED;// 用伪距估计信号传播时间
+  gtime_t sv_tx = time_add(obs_->time, -tof);// 反推卫星发射时刻
 
   if (sys == SYS_GLO)
   {
       GloEphemPtr glo_ephem = std::dynamic_pointer_cast<GloEphem>(ephem_);
       svdt = geph2svdt(sv_tx, glo_ephem);
-      sv_tx = time_add(sv_tx, -svdt);
-      sv_pos = geph2pos(sv_tx, glo_ephem, &svdt);
+      sv_tx = time_add(sv_tx, -svdt);// 修正发射时刻
+      sv_pos = geph2pos(sv_tx, glo_ephem, &svdt);// 发射时刻卫星位置
       sv_vel = geph2vel(sv_tx, glo_ephem, &svddt);
       tgd = 0.0;
-      pr_uura = 2.0 * (obs_->psr_std[freq_idx]/0.16);
+      pr_uura = 2.0 * (obs_->psr_std[freq_idx]/0.16);// 经验性权重
       dp_uura = 2.0 * (obs_->dopp_std[freq_idx]/0.256);
   }
   else
@@ -625,10 +627,10 @@ void GNSSProcess::GnssPsrDoppMeas(const ObsPtr &obs_, const EphemBasePtr &ephem_
       sv_tx = time_add(sv_tx, -svdt);
       sv_pos = eph2pos(sv_tx, eph, &svdt); // used in eva
       sv_vel = eph2vel(sv_tx, eph, &svddt); // used in eva
-      tgd = eph->tgd[0];
+      tgd = eph->tgd[0];// 码延迟群延迟
       if (sys == SYS_GAL)
       {
-          pr_uura = (eph->ura - 2.0) * (obs_->psr_std[freq_idx]/0.16);
+          pr_uura = (eph->ura - 2.0) * (obs_->psr_std[freq_idx]/0.16);// 系统经验参数
           dp_uura = (eph->ura - 2.0) * (obs_->dopp_std[freq_idx]/0.256);
       }
       else
@@ -669,16 +671,16 @@ void GNSSProcess::SvPosCals(const ObsPtr &obs_, const EphemBasePtr &ephem_)
   }
 }
 
-bool GNSSProcess::Evaluate(state_output &state)
+bool GNSSProcess::Evaluate(state_output &state)// addfactor+runISAM2opt
 {
-  if (gnss_meas_buf[0].empty()) // ||gnss_meas_buf[0].size() < 4) //  
+  if (gnss_meas_buf[0].empty()) // ||gnss_meas_buf[0].size() < 4) //  gnss_meas_buf[0] = valid_meas;gnss_ephem_buf[0] = valid_ephems;
   {
     // cout << "no valid gnss" << endl;
     return false;
   }
 
   double time_current = time2sec(gnss_meas_buf[0][0]->time);
-  double delta_t = time_current - last_gnss_time;
+  double delta_t = time_current - last_gnss_time;// between two valid gnss
 
   gtsam::Rot3 rel_rot; // = gtsam::Rot3(pre_integration->delta_q);
   gtsam::Point3 rel_pos, pos, ba, bg, acc, omg;
@@ -701,7 +703,7 @@ bool GNSSProcess::Evaluate(state_output &state)
     acc = state.acc;
     omg = state.omg;
   }
-  else
+  else// nolidar rel_rot rel_pos rel_vel
   {
     ba = state.ba;
     bg = state.bg;
@@ -710,20 +712,20 @@ bool GNSSProcess::Evaluate(state_output &state)
     rel_vel = pre_integration->delta_v; 
   }
   
-  if (!nolidar) // && invalid_lidar)
+  if (!nolidar) // && invalid_lidar) // 节点初始化 B（frame_num） C(frame_num) 在AddFactor中初始化
   {
-    Eigen::Matrix<double, 6, 1> init_vel_bias_vector_imu;
-    init_vel_bias_vector_imu.block<3,1>(0,0) = state.pos; // - anc_local;
-    init_vel_bias_vector_imu.block<3,1>(3,0) = state.vel;
-    Eigen::Matrix<double, 12, 1> init_others_vector_imu;
-    init_others_vector_imu.block<3,1>(0,0) = state.omg;
-    init_others_vector_imu.block<3,1>(3,0) = state.acc;
-    init_others_vector_imu.block<3,1>(6,0) = state.bg;
-    init_others_vector_imu.block<3,1>(9,0) = state.ba;
+    Eigen::Matrix<double, 6, 1> init_vel_bias_vector_imu;// p v
+    init_vel_bias_vector_imu.block<3,1>(0,0) = state.pos; // - anc_local; p
+    init_vel_bias_vector_imu.block<3,1>(3,0) = state.vel;// v
+    Eigen::Matrix<double, 12, 1> init_others_vector_imu;// w a bg ba
+    init_others_vector_imu.block<3,1>(0,0) = state.omg;// w
+    init_others_vector_imu.block<3,1>(3,0) = state.acc;// a
+    init_others_vector_imu.block<3,1>(6,0) = state.bg;// bg
+    init_others_vector_imu.block<3,1>(9,0) = state.ba;// ba
     p_assign->initialEstimate.insert(A(frame_num), gtsam::Vector6(init_vel_bias_vector_imu));
-    p_assign->initialEstimate.insert(G(frame_num), gtsam::Vector3(state.gravity));
+    p_assign->initialEstimate.insert(G(frame_num), gtsam::Vector3(state.gravity));// g
     p_assign->initialEstimate.insert(O(frame_num), gtsam::Vector12(init_others_vector_imu));
-    p_assign->initialEstimate.insert(R(frame_num), gtsam::Rot3(state.rot));  // .normalized().toRotationMatrix()
+    p_assign->initialEstimate.insert(R(frame_num), gtsam::Rot3(state.rot));  // .normalized().toRotationMatrix() R
   }
   else
   {
@@ -736,10 +738,10 @@ bool GNSSProcess::Evaluate(state_output &state)
     p_assign->initialEstimate.insert(R(frame_num), gtsam::Rot3(state.rot)); // .normalized().toRotationMatrix()
   }              
   // rot_pos = state.rot; //.normalized().toRotationMatrix();
-  if (AddFactor(rel_rot, rel_pos, rel_vel, state.gravity, delta_t, time_current, ba, bg, pos, vel, acc, omg, rot))
+  if (AddFactor(rel_rot, rel_pos, rel_vel, state.gravity, delta_t, time_current, ba, bg, pos, vel, acc, omg, rot))// PsrDopp DdtSmooth DtDdt GnssLio GnssCp
   {
-    frame_num ++;
-    runISAM2opt();
+    frame_num ++;// 帧数+1
+    runISAM2opt();// 删除过时的因子添加新的先验因子以及更新状态估计
     // auto ekfPosNoise = p_assign->isam.marginalCovariance(A(frame_num-1));
     // odo_weight = 60 / (ekfPosNoise(0,0) + ekfPosNoise(1,1) + ekfPosNoise(2,2));
   }
@@ -761,19 +763,28 @@ bool GNSSProcess::Evaluate(state_output &state)
     state.bg = p_assign->isamCurrentEstimate.at<gtsam::Vector12>(F(frame_num-1)).segment<3>(9);
     state.gravity = ecef2rotation(state.pos) * gravity_init;
   }
-  else
-  {
-    state_const_.rot = p_assign->isamCurrentEstimate.at<gtsam::Rot3>(R(frame_num-1)).matrix();
+  else// state.gravity 这样更新的意义在哪里？
+  {// 当前优化结果，后续会用于滤波器更新
+    state_const_.rot = p_assign->isamCurrentEstimate.at<gtsam::Rot3>(R(frame_num-1)).matrix();// 742累加过，这里-1
     state_const_.pos = p_assign->isamCurrentEstimate.at<gtsam::Vector6>(A(frame_num-1)).segment<3>(0); // + anc_local;
     state_const_.vel = p_assign->isamCurrentEstimate.at<gtsam::Vector6>(A(frame_num-1)).segment<3>(3);
     state.gravity = p_assign->isamCurrentEstimate.at<gtsam::Rot3>(P(0)).matrix().transpose() * ecef2rotation(p_assign->isamCurrentEstimate.at<gtsam::Vector3>(E(0))) * gravity_init;
+    
+    anc_ecef = p_assign->isamCurrentEstimate.at<gtsam::Vector3>(E(0));
+    R_ecef_enu = p_assign->isamCurrentEstimate.at<gtsam::Rot3>(P(0)).matrix();
+
+    std::cout << "time_current = " << time_current << std::endl;
+    std::cout << "R_ecef_enu =\n" << R_ecef_enu << std::endl;
+    std::cout << "anc_ecef = " << anc_ecef.transpose() << std::endl;
+    std::cout << "pos before FGO: " << state.pos << std::endl;
+    std::cout << "pos after FGO: " << state_const_.pos << std::endl;
   }    
   last_gnss_time = time_current;
   std::map<sat_first, std::map<uint32_t, double[6]>>::iterator it_old;
-  if (!sat2cp.empty())
+  if (!sat2cp.empty())// 超时载波相位缓存清理
   {
     it_old = sat2cp.begin();
-    while (time_current - it_old->first.timecur > gnss_cp_time_threshold)
+    while (time_current - it_old->first.timecur > gnss_cp_time_threshold)// 载波相位测量超时
     {
       std::map<uint32_t, double[6]>().swap(it_old->second);
       size_t del_size = sat2cp.erase(it_old->first);
@@ -792,17 +803,17 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
   rcv_sys[0] = false; rcv_sys[1] = false; rcv_sys[2] = false; rcv_sys[3] = false;
   double rcv_ddt;
   invalid_lidar = false;
-  if (!nolidar)
+  if (!nolidar)// 根据当前帧 LiDAR 特征是否充足、几何是否可靠，以及协方差是否各向异性过强，动态缩放 LiDAR 因子的平方信息矩阵
   {
     double weight_lid = 1;
-    if (p_assign->process_feat_num < 10) 
+    if (p_assign->process_feat_num < 10) // p_gnss->p_assign->process_feat_num += time_seq.size();
     {
       weight_lid = 0;
       invalid_lidar = true;
     }
     else
     {
-      if (norm_vec_num < 10)
+      if (norm_vec_num < 10)// p_gnss->norm_vec_num += 1
       {
         invalid_lidar = true;
       }
@@ -814,11 +825,11 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
     weight_check1 = weight_check1 < sqrt_lidar(2, 2) ? weight_check1 : sqrt_lidar(2, 2); 
     double weight_check2 = sqrt_lidar(0, 0) > sqrt_lidar(1, 1) ? sqrt_lidar(0, 0) : sqrt_lidar(1, 1);
     weight_check2 = weight_check2 > sqrt_lidar(2, 2) ? weight_check2 : sqrt_lidar(2, 2); 
-    if (weight_check2 / weight_check1 > 3)
+    if (weight_check2 / weight_check1 > 3)// 严重退化，整体降权
     {
       sqrt_lidar *= 0.5 / weight_check1; // .block<3, 3>(0, 0)
     }
-    else
+    else// 根据匹配质量调权
     {
       double scale_weight = weight_lid > 0.5 ? weight_lid : 0.5;
       sqrt_lidar *= scale_weight / weight_check1; // .block<3, 3>(0, 0)
@@ -834,18 +845,18 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
     // Reset();
     // return false;
   // }
-  if (nolidar_cur && !nolidar) nolidar_cur = false;
-  rcv_ddt = p_assign->isamCurrentEstimate.at<gtsam::Vector1>(C(frame_num-1))[0];
-  rcv_dt[0] = p_assign->isamCurrentEstimate.at<gtsam::Vector4>(B(frame_num-1))[0] + rcv_ddt * delta_t;
+  if (nolidar_cur && !nolidar) nolidar_cur = false;// unused
+  rcv_ddt = p_assign->isamCurrentEstimate.at<gtsam::Vector1>(C(frame_num-1))[0];// ddt
+  rcv_dt[0] = p_assign->isamCurrentEstimate.at<gtsam::Vector4>(B(frame_num-1))[0] + rcv_ddt * delta_t;// dt
   rcv_dt[1] = p_assign->isamCurrentEstimate.at<gtsam::Vector4>(B(frame_num-1))[1] + rcv_ddt * delta_t;
   rcv_dt[2] = p_assign->isamCurrentEstimate.at<gtsam::Vector4>(B(frame_num-1))[2] + rcv_ddt * delta_t;
   rcv_dt[3] = p_assign->isamCurrentEstimate.at<gtsam::Vector4>(B(frame_num-1))[3] + rcv_ddt * delta_t;
 
-  const std::vector<ObsPtr> &curr_obs = gnss_meas_buf[0];
-  const std::vector<EphemBasePtr> &curr_ephem = gnss_ephem_buf[0];
+  const std::vector<ObsPtr> &curr_obs = gnss_meas_buf[0];// valid_meas 和 psr_meas_hatch_filter 一一对应 --> processGNSSBase
+  const std::vector<EphemBasePtr> &curr_ephem = gnss_ephem_buf[0];// valid_ephems
 
   // find best sat in the current gnss measurements
-  std::map<sat_first, std::map<uint32_t, double[6]> >::reverse_iterator it;
+  std::map<sat_first, std::map<uint32_t, double[6]> >::reverse_iterator it;// 反向迭代器 从 sat_first 键最大的元素开始逐个访问
   
   std::deque<uint32_t> pair_sat_copy;
   // std::deque<uint32_t>().swap(pair_sat_copy);
@@ -857,7 +868,7 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
   std::deque<Eigen::Vector3d> meas_RTex_sats, meas_RTex_sats_final;
   std::deque<Eigen::Vector3d> meas_svpos_sats, meas_svpos_sats_final;
   
-  for (uint32_t j = 0; j < curr_obs.size(); j++) //   && j < 10
+  for (uint32_t j = 0; j < curr_obs.size(); j++) //   && j < 10// 对当前历元的每一颗卫星，向历史 GNSS 记录中反向搜索，找到一条可用的载波相位历史观测
   {
     std::map<uint32_t, double[6]>::iterator it_old; // t_old_best, 
     double meas;
@@ -902,12 +913,12 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
       
         if (cp_found)
         {
-          meas_sats.push_back(meas);
+          meas_sats.push_back(meas);// old meas
           // meas_cov_sats.push_back(meas_cov);
           // meas_time_sats.push_back(meas_time);
-          meas_index_sats.push_back(meas_index);
-          meas_svpos_sats.push_back(meas_svpos);
-          meas_RTex_sats.push_back(RTex_sats);
+          meas_index_sats.push_back(meas_index);// old frame_num
+          meas_svpos_sats.push_back(meas_svpos);//
+          meas_RTex_sats.push_back(RTex_sats);// 
           // meas_svpos_best.push_back(best_svpos);
           pair_sat_copy.push_back(j);
         }
@@ -926,7 +937,7 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
   M3D omg_skew;
   omg_skew << SKEW_SYM_MATRX(omg);
   Eigen::Vector3d hat_omg_T = omg_skew * Tex_imu_r;
-  for (uint32_t j = 0; j < curr_obs.size(); j++) //   && j < 10
+  for (uint32_t j = 0; j < curr_obs.size(); j++) //   && j < 10 // 计算匹配当前帧的载波相位  添加伪距多普勒因子
   {
     bool balance = false;
     if (j > curr_obs.size() / 2)
@@ -935,14 +946,14 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
     }
     const uint32_t sys = satsys(curr_obs[j]->sat, NULL);
     const uint32_t sys_idx = gnss_comm::sys2idx.at(sys);
-    GnssPsrDoppMeas(curr_obs[j], curr_ephem[j]); //, latest_gnss_iono_params);
+    GnssPsrDoppMeas(curr_obs[j], curr_ephem[j]); //, latest_gnss_iono_params);// sv_dt sv_pos sv_vel tgd pr_uura dp_uura
     freq = L1_freq(curr_obs[j], &freq_idx); // save
     const double wavelength = LIGHT_SPEED / freq; // save
     if (curr_obs[j]->cp_std[freq_idx] < p_assign->gnss_cp_std_threshold)
     {
-      if (curr_obs[j]->cp[freq_idx] * wavelength > 100)
+      if (curr_obs[j]->cp[freq_idx] * wavelength > 100)// 是否真正完成锁定
       {
-        curr_cp_map[curr_obs[j]->sat][0] = curr_obs[j]->cp[freq_idx] * wavelength + svdt * LIGHT_SPEED - tgd * LIGHT_SPEED;
+        curr_cp_map[curr_obs[j]->sat][0] = curr_obs[j]->cp[freq_idx] * wavelength + svdt * LIGHT_SPEED - tgd * LIGHT_SPEED;// 卫星钟差加回来, 码延迟群延迟（TGD）改正
         // curr_cp_map[curr_obs[j]->sat][2] = curr_obs[j]->cp_std[freq_idx] * 0.004;
         curr_cp_map[curr_obs[j]->sat][3] = sv_pos[0];
         curr_cp_map[curr_obs[j]->sat][4] = sv_pos[1];
@@ -972,23 +983,23 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
       }
     }
     /////////////////////////////////
-    double values[27];
+    double values[27];// rot * Tex_imu_r sat_pos sat_vel dt_sat tgd ddt_sat pr_uura dp_uura psr_dopp_weight iono_params time_current f psr dopp
     values[0] = Tex_imu_r[0]; values[1] = Tex_imu_r[1]; values[2] = Tex_imu_r[2]; //values[3] = anc_local[0]; values[4] = anc_local[1]; values[5] = anc_local[2];
     values[3] = sv_pos[0]; values[4] = sv_pos[1]; values[5] = sv_pos[2]; values[6] = sv_vel[0]; values[7] = sv_vel[1]; values[8] = sv_vel[2];
     values[9] = svdt; values[10] = tgd; values[11] = svddt; values[12] = pr_uura; values[13] = dp_uura; values[14] = relative_sqrt_info; // psr_weight_adjust;
     values[15] = p_assign->latest_gnss_iono_params[0]; values[16] = p_assign->latest_gnss_iono_params[1]; values[17] = p_assign->latest_gnss_iono_params[2]; values[18] = p_assign->latest_gnss_iono_params[3]; 
     values[19] = p_assign->latest_gnss_iono_params[4]; values[20] = p_assign->latest_gnss_iono_params[5]; values[21] = p_assign->latest_gnss_iono_params[6]; values[22] = p_assign->latest_gnss_iono_params[7]; 
     values[23] = time_current; values[24] = freq; values[25] = psr_meas_hatch_filter[j]; values[26] = curr_obs[j]->dopp[freq_idx]; //curr_obs[j]->psr[freq_idx]; 
-    rcv_sys[sys_idx] = true;
+    rcv_sys[sys_idx] = true;// sat_sys index
     if (!nolidar)
     { 
       Eigen::Vector3d RTex = rot * Tex_imu_r;
       values[0] = RTex[0]; values[1] = RTex[1]; values[2] = RTex[2];
-      if (frame_num < delete_thred)
-      {      
+      if (frame_num < delete_thred)// the window size for GNSS obs 30  伪距多普勒因子
+      {      // 鲁棒噪声模型
         p_assign->gtSAMgraph.add(ligo::GnssPsrDoppFactorNoR(A(frame_num), B(frame_num), C(frame_num), E(0), P(0), balance, values, sys_idx, rot * hat_omg_T, p_assign->robustpsrdoppNoise_init));
       }
-      else
+      else// Cauchy 的尺度参数不同
       {
         p_assign->gtSAMgraph.add(ligo::GnssPsrDoppFactorNoR(A(frame_num), B(frame_num), C(frame_num), E(0), P(0), balance, values, sys_idx, rot * hat_omg_T, p_assign->robustpsrdoppNoise));
       }
@@ -1007,14 +1018,14 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
         p_assign->gtSAMgraph.add(ligo::GnssPsrDoppFactorNolidar(R(frame_num), F(frame_num), B(frame_num), C(frame_num), values, sys_idx, hat_omg_T, p_assign->robustpsrdoppNoise)); // not work
       } 
     }
-    factor_id_cur.push_back(id_accumulate);
-    id_accumulate += 1;
+    factor_id_cur.push_back(id_accumulate);// 当前帧约束 +1
+    id_accumulate += 1;//1
   }
   sat_first cur_key;
   cur_key.RTex = rot * Tex_imu_r;
   cur_key.timecur = time2sec(curr_obs[0]->time);
   cur_key.frame_num = frame_num;
-  sat2cp[cur_key] = curr_cp_map;
+  sat2cp[cur_key] = curr_cp_map;// 更新 sat2cp 存储历史载波相位
   // if (frame_num < delete_thred)
   // {
   //   p_assign->gtSAMgraph.add(ligo::DdtSmoothFactor(C(frame_num-1), C(frame_num), p_assign->ddtNoise_init));
@@ -1023,16 +1034,16 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
   // }
   // else
   // {
-    p_assign->gtSAMgraph.add(ligo::DdtSmoothFactor(C(frame_num-1), C(frame_num), p_assign->ddtNoise));
+    p_assign->gtSAMgraph.add(ligo::DdtSmoothFactor(C(frame_num-1), C(frame_num), p_assign->ddtNoise));// clock rate factor 钟差率因子
     // p_assign->gtSAMgraph.add(gtsam::PriorFactor<gtsam::Vector1>(C(frame_num), gtsam::Vector1(rcv_ddt), p_assign->ddtNoise));
   
-  p_assign->gtSAMgraph.add(ligo::DtDdtFactor(B(frame_num-1), B(frame_num), C(frame_num-1), C(frame_num), rcv_sys, delta_t, p_assign->dtNoise)); // not work
+  p_assign->gtSAMgraph.add(ligo::DtDdtFactor(B(frame_num-1), B(frame_num), C(frame_num-1), C(frame_num), rcv_sys, delta_t, p_assign->dtNoise)); // not work receiver clock factor 接收机时钟因子
   // }
   {
   // if (frame_num > 1)
   {
-    p_assign->factor_id_frame[frame_num-1-frame_delete].push_back(id_accumulate+1);
-    p_assign->factor_id_frame[frame_num-1-frame_delete].push_back(id_accumulate);
+    p_assign->factor_id_frame[frame_num-1-frame_delete].push_back(id_accumulate+1);// 历史帧约束 +1
+    p_assign->factor_id_frame[frame_num-1-frame_delete].push_back(id_accumulate);// 历史帧约束 +1
   }
   // else
   // {
@@ -1044,8 +1055,8 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
     // p_assign->factor_id_frame[frame_num-1-frame_delete].push_back(id_accumulate+1);
     // p_assign->factor_id_frame[frame_num-1-frame_delete].push_back(id_accumulate); 
   // }
-  id_accumulate += 2;
-  if (!nolidar)
+  id_accumulate += 2;// 累积因子个数？3
+  if (!nolidar)// 雷达里程计因子
   {
     bool no_weight = false;
     // if (frame_num < delete_thred)
@@ -1056,10 +1067,10 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
     {
       // p_assign->gtSAMgraph.add(ligo::GnssLioHardFactorNoR(A(frame_num), ba, bg, sqrt_lidar, no_weight, p_assign->odomNoise)); //LioNoise)); // odomNoiseIMU));
       p_assign->gtSAMgraph.add(ligo::GnssLioFactor(P(0), E(0), R(frame_num), A(frame_num), O(frame_num), G(frame_num), gravity_init, state_gravity, pos, vel, rot, ba, bg, acc, omg, sqrt_lidar, p_assign->odomNoise)); //LioNoise)); // odomNoiseIMU));
-    }
+    }// compact LiDAR-Inertial Factor
       // p_assign->gtSAMgraph.add(ligo::GnssLioHardFactor(R(frame_num), A(frame_num), ba, bg, rot, sqrt_lidar, no_weight, p_assign->odomNoise)); //LioNoise)); // odomNoiseIMU));
-    factor_id_cur.push_back(id_accumulate);
-    id_accumulate += 1;    
+    factor_id_cur.push_back(id_accumulate);// 当前帧约束 +1
+    id_accumulate += 1;    // 4
   }
   else
   {
@@ -1068,11 +1079,11 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
     p_assign->factor_id_frame[frame_num-1-frame_delete].push_back(id_accumulate);
     id_accumulate += 1;
   }
-  p_assign->initialEstimate.insert(C(frame_num), gtsam::Vector1(rcv_ddt));
-  p_assign->initialEstimate.insert(B(frame_num), gtsam::Vector4(rcv_dt[0], rcv_dt[1], rcv_dt[2], rcv_dt[3]));  
-  for (uint32_t j = 0; j < meas_index_sats_final.size(); j++)
+  p_assign->initialEstimate.insert(C(frame_num), gtsam::Vector1(rcv_ddt));// ddt node
+  p_assign->initialEstimate.insert(B(frame_num), gtsam::Vector4(rcv_dt[0], rcv_dt[1], rcv_dt[2], rcv_dt[3]));  // dt node
+  for (uint32_t j = 0; j < meas_index_sats_final.size(); j++)// 载波相位因子
   {
-    double values[11];
+    double values[11];// rot * Tex_imu_r sat_pos sat_pos_cur delta_cp cp_weight
     values[0] = Tex_imu_r[0]; values[1] = Tex_imu_r[1]; values[2] = Tex_imu_r[2]; // values[3] = anc_local[0]; values[4] = anc_local[1]; values[5] = anc_local[2];
     values[3] = meas_svpos_sats_final[j][0]; values[4] = meas_svpos_sats_final[j][1]; values[5] = meas_svpos_sats_final[j][2]; 
     // values[9] = meas_svpos_sats_final[j][0]; values[10] = meas_svpos_sats_final[j][1]; values[11] = meas_svpos_sats_final[j][2];
@@ -1084,11 +1095,11 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
     {
       Eigen::Vector3d RTex1 = rot * Tex_imu_r;
       values[0] = RTex1[0]; values[1] = RTex1[1]; values[2] = RTex1[2]; 
-      if (frame_num < delete_thred)
+      if (frame_num < delete_thred)// the window size for GNSS obs 30
       {
         p_assign->gtSAMgraph.add(ligo::GnssCpFactorNoR(E(0), P(0), A(meas_index_sats_final[j]), A(frame_num), B(meas_index_sats_final[j]), B(frame_num), sys_idx_cp[j], invalid_lidar, values, meas_RTex_sats_final[j], p_assign->robustcpNoise_init));
       }
-      else
+      else// Cauchy 的尺度参数不同
       {
         p_assign->gtSAMgraph.add(ligo::GnssCpFactorNoR(E(0), P(0), A(meas_index_sats_final[j]), A(frame_num), B(meas_index_sats_final[j]), B(frame_num), sys_idx_cp[j], invalid_lidar, values, meas_RTex_sats_final[j], p_assign->robustcpNoise));
       }
@@ -1107,12 +1118,12 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
       // p_assign->gtSAMgraph.add(ligo::GnssCpFactorNolidarPos(F(meas_index_sats_final[j]), F(frame_num), values, rot_before, rot_pos, p_assign->robustcpNoise)); // not work
     }
     // factor_id_cur.push_back(id_accumulate);
-    p_assign->factor_id_frame[meas_index_sats_final[j]-frame_delete].push_back(id_accumulate);
+    p_assign->factor_id_frame[meas_index_sats_final[j]-frame_delete].push_back(id_accumulate);// 历史帧约束+1
     id_accumulate += 1;
   }
 
   {
-    p_assign->factor_id_frame.push_back(factor_id_cur);
+    p_assign->factor_id_frame.push_back(factor_id_cur);// 当前帧约束 --> 历史帧约束记录
     std::vector<size_t>().swap(factor_id_cur);
   }
   // if (meas_index_sats_final.size() < 4)
@@ -1124,7 +1135,7 @@ bool GNSSProcess::AddFactor(gtsam::Rot3 rel_rot, gtsam::Point3 rel_pos, gtsam::V
   return true;
 }
 
-void GNSSProcess::SetInit()
+void GNSSProcess::SetInit()// 向 GTSAM 因子图中注入初始值 + 强先验
 {
   if (!nolidar)
   {
@@ -1134,27 +1145,27 @@ void GNSSProcess::SetInit()
     Eigen::Matrix<double, 6, 1> init_vel_bias_vector;
     Eigen::Matrix<double, 12, 1> init_others_vector;
     // init_vel_bias_vector.block<3,1>(0,0) = Rot_gnss_init.transpose() * pos_window[wind_size];
-    init_vel_bias_vector.block<3,1>(0,0) = Eigen::Vector3d::Zero();
-    init_vel_bias_vector.block<3,1>(3,0) = Eigen::Vector3d::Zero(); // vel_window[wind_size];
-    init_others_vector.block<3,1>(0,0) = Eigen::Vector3d::Zero(); // vel_window[wind_size];
-    init_others_vector.block<3,1>(3,0) = Eigen::Vector3d::Zero(); // vel_window[wind_size];
-    init_others_vector.block<3,1>(6,0) = Eigen::Vector3d::Zero(); // vel_window[wind_size];
-    init_others_vector.block<3,1>(9,0) = Eigen::Vector3d::Zero(); // vel_window[wind_size];
+    init_vel_bias_vector.block<3,1>(0,0) = Eigen::Vector3d::Zero();// p
+    init_vel_bias_vector.block<3,1>(3,0) = Eigen::Vector3d::Zero(); // vel_window[wind_size]; v
+    init_others_vector.block<3,1>(0,0) = Eigen::Vector3d::Zero(); // vel_window[wind_size]; w
+    init_others_vector.block<3,1>(3,0) = Eigen::Vector3d::Zero(); // vel_window[wind_size]; a
+    init_others_vector.block<3,1>(6,0) = Eigen::Vector3d::Zero(); // vel_window[wind_size]; bg
+    init_others_vector.block<3,1>(9,0) = Eigen::Vector3d::Zero(); // vel_window[wind_size]; ba
     // dt[0] = para_rcv_dt[wind_size*4]; dt[1] = para_rcv_dt[wind_size*4+1], dt[2] = para_rcv_dt[wind_size*4+2], dt[3] = para_rcv_dt[wind_size*4+3];
     // ddt = para_rcv_ddt[wind_size];
     p_assign->initialEstimate.insert(R(0), gtsam::Rot3(Rot_gnss_init)); //.transpose() * rot_window[wind_size]));
-    p_assign->initialEstimate.insert(G(0), gtsam::Vector3(gravity_init)); //.transpose() * rot_window[wind_size]));
+    p_assign->initialEstimate.insert(G(0), gtsam::Vector3(gravity_init)); //.transpose() * rot_window[wind_size]));// g
     // p_assign->initialEstimate.insert(F(0), gtsam::Vector12(init_vel_bias_vector));
     p_assign->initialEstimate.insert(A(0), gtsam::Vector6(init_vel_bias_vector));
     p_assign->initialEstimate.insert(O(0), gtsam::Vector12(init_others_vector));
     // p_assign->initialEstimate.insert(B(0), gtsam::Vector4(para_rcv_dt[wind_size*4], para_rcv_dt[wind_size*4+1], para_rcv_dt[wind_size*4+2], para_rcv_dt[wind_size*4+3]));
     p_assign->initialEstimate.insert(B(0), gtsam::Vector4(para_rcv_dt[4*wind_size], para_rcv_dt[4*wind_size], para_rcv_dt[4*wind_size], para_rcv_dt[4*wind_size])); //(1429495.922912-134967.935, 1429510.167255-134967.935, 1429516.520987-134967.935, 1429082.399893-134967.935)); //
-    // p_assign->initialEstimate.insert(C(0), gtsam::Vector1(para_rcv_ddt[wind_size]));
-    p_assign->initialEstimate.insert(C(0), gtsam::Vector1(para_rcv_ddt[0])); //(163.119147)); //(161.874045) 
+    // p_assign->initialEstimate.insert(C(0), gtsam::Vector1(para_rcv_ddt[wind_size])); //dt
+    p_assign->initialEstimate.insert(C(0), gtsam::Vector1(para_rcv_ddt[0])); //(163.119147)); //(161.874045) // ddt
     // p_assign->initialEstimate.insert(Y(0), gtsam::Vector1(yaw_enu_local));
-    p_assign->initialEstimate.insert(E(0), gtsam::Vector3(anc_ecef[0], anc_ecef[1], anc_ecef[2]));
+    p_assign->initialEstimate.insert(E(0), gtsam::Vector3(anc_ecef[0], anc_ecef[1], anc_ecef[2]));// P
     // cout << anc_ecef.transpose() << endl;
-    p_assign->initialEstimate.insert(P(0), gtsam::Rot3(R_ecef_enu));
+    p_assign->initialEstimate.insert(P(0), gtsam::Rot3(R_ecef_enu));// R
 
     gtsam::PriorFactor<gtsam::Rot3> init_rot_ext(P(0), gtsam::Rot3(gtsam::Rot3(R_ecef_enu)), p_assign->priorextrotNoise);
     gtsam::PriorFactor<gtsam::Vector3> init_pos_ext(E(0), gtsam::Vector3(anc_ecef[0], anc_ecef[1], anc_ecef[2]), p_assign->priorextposNoise);
@@ -1166,15 +1177,15 @@ void GNSSProcess::SetInit()
     gtsam::PriorFactor<gtsam::Vector6> init_vel_(A(0), gtsam::Vector6(init_vel_bias_vector), p_assign->priorNoise); // priorposNoise);
     gtsam::PriorFactor<gtsam::Vector12> init_bias_(O(0), gtsam::Vector12(init_others_vector), p_assign->priorBiasNoise); // priorposNoise);
     gtsam::PriorFactor<gtsam::Vector3> init_grav_(G(0), gtsam::Vector3(gravity_init), p_assign->priorGravNoise);
-    p_assign->gtSAMgraph.add(init_rot_ext);
-    p_assign->gtSAMgraph.add(init_pos_ext);
-    p_assign->gtSAMgraph.add(init_dt);
-    p_assign->gtSAMgraph.add(init_ddt);
-    p_assign->gtSAMgraph.add(init_rot_);
-    p_assign->gtSAMgraph.add(init_vel_);
-    p_assign->gtSAMgraph.add(init_bias_);
-    p_assign->gtSAMgraph.add(init_grav_);
-    p_assign->factor_id_frame.push_back(std::vector<size_t>{0, 1, 2, 3, 4, 5, 6, 7});
+    p_assign->gtSAMgraph.add(init_rot_ext);// T_R
+    p_assign->gtSAMgraph.add(init_pos_ext);// T_p
+    p_assign->gtSAMgraph.add(init_dt);// dt
+    p_assign->gtSAMgraph.add(init_ddt);// ddt
+    p_assign->gtSAMgraph.add(init_rot_);// I R
+    p_assign->gtSAMgraph.add(init_vel_);// 0 <6,1> p v
+    p_assign->gtSAMgraph.add(init_bias_);// 0 <12,1> w a bg ba
+    p_assign->gtSAMgraph.add(init_grav_);// g
+    p_assign->factor_id_frame.push_back(std::vector<size_t>{0, 1, 2, 3, 4, 5, 6, 7});// 8个先验因子
     id_accumulate += 8;
   }
   else

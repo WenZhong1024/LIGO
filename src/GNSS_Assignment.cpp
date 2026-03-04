@@ -227,7 +227,7 @@ void GNSSAssignment::Obsfromrinex(const std::string &rinex_filepath, std::queue<
   rinex2obs(rinex_filepath, rinex_meas);
 }
 
-void GNSSAssignment::inputEphem(EphemBasePtr ephem_ptr) // 
+void GNSSAssignment::inputEphem(EphemBasePtr ephem_ptr) // ephemeris management
 {
     double toe = time2sec(ephem_ptr->toe);
     // if a new ephemeris comes
@@ -337,7 +337,7 @@ void GNSSAssignment::rinex2ephems(const std::string &rinex_filepath, std::map<ui
 }
 
 void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::vector<double> &psr_meas, std::vector<ObsPtr> &valid_meas, std::vector<EphemBasePtr> &valid_ephems, bool gnss_ready, Eigen::Vector3d ecef_pos, double last_gnss_time_process)
-{
+{// 从原始 GNSS 观测（Obs）中，筛选出“可用于定位解算的高质量 L1 伪距观测 + 对应星历”
   std::vector<ObsPtr> backup_meas;
   std::vector<EphemBasePtr> backup_ephems;
   std::vector<double> backup_psr_meas;
@@ -358,15 +358,15 @@ void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::
     double obs_time = time2sec(obs->time);
     if (obs->freqs.empty())    continue;       // no valid signal measurement
     freq_idx_ = -1;
-    double freq = L1_freq(obs, &freq_idx_); // L1_freq NEEDED
+    double freq = L1_freq(obs, &freq_idx_); // L1_freq NEEDED   “L1 对应频点”的载波频率
     if (freq_idx_ < 0)   continue;              // no L1 observation
     // printf("cn0:%f\n", obs->CN0[freq_idx_]);
     // fout_std << setw(20) << obs_time << " " << sys << " " << obs->sat << " " << obs->psr_std[freq_idx_] << " " << obs->dopp_std[freq_idx_] * LIGHT_SPEED / freq << " " << obs->cp_std[freq_idx_] * LIGHT_SPEED / freq << endl;
     // printf("%f,%f,%f\n", obs->psr[freq_idx_], obs->dopp[freq_idx_] * LIGHT_SPEED / freq, LIGHT_SPEED / freq);
     // num_std++;
     // ave_std = double(num_std - 1) / double(num_std) * ave_std + 1 / double(num_std) * obs->psr_std[freq_idx_];
-    double dis_integer = obs->cp[freq_idx_] * LIGHT_SPEED / freq - obs->psr[freq_idx_];
-    if (gnss_ready)
+    double dis_integer = obs->cp[freq_idx_] * LIGHT_SPEED / freq - obs->psr[freq_idx_];// 把载波相位（周）转换成“米”，主要由整周模糊度（integer ambiguity）主导的距离差，不可测常数显性化
+    if (gnss_ready)// same as else
     {
         if (obs->psr_std[freq_idx_]  > gnss_psr_std_threshold ||
             obs->dopp_std[freq_idx_] > gnss_dopp_std_threshold ||
@@ -411,12 +411,12 @@ void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::
             obs->dopp_std[freq_idx_] > gnss_dopp_std_threshold ||
             obs->cp_std[freq_idx_] > gnss_cp_std_threshold)
         {
-            sat_track_status[obs->sat] = 0;
+            sat_track_status[obs->sat] = 0;// 观测噪声超过阈值，该卫星本历元不可用于连续平滑，连续跟踪状态清零
             continue;
         }
         else
-        {
-            if (sat_track_status.count(obs->sat) == 0)
+        {//“GNSS 卫星连续跟踪状态机”的残留结构
+            if (sat_track_status.count(obs->sat) == 0)// 这颗卫星第一次出现
             {
                 sat_track_status[obs->sat] = 0;
                 sat_track_last_time[obs->sat] = obs_time;
@@ -429,7 +429,7 @@ void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::
             }
             else
             {
-                if (sat_track_status[obs->sat] == 0)
+                if (sat_track_status[obs->sat] == 0)// 发生过周跳 / 重捕获
                 {
                     sat_track_status[obs->sat] = 0;
                     sat_track_time[obs->sat] = obs_time;
@@ -441,12 +441,12 @@ void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::
                     last_cp_meas[obs->sat] = obs->cp[freq_idx_] * LIGHT_SPEED / freq;
                 }
             }
-            ++ sat_track_status[obs->sat];
+            ++ sat_track_status[obs->sat];// 连续跟踪
             // sat_track_last_time[obs->sat] = obs_time;
         }
     }
     
-    if (last_cp_meas[obs->sat] < 100)
+    if (last_cp_meas[obs->sat] < 100)// 用“载波相位等效距离幅值”来判断卫星是否真正完成锁定
     {
         sat_track_status[obs->sat] = 0;
         hatch_filter_meas[obs->sat] = obs->psr[freq_idx_];
@@ -454,7 +454,7 @@ void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::
     }
     else
     {
-    if (obs_time - sat_track_last_time[obs->sat] > 15)
+    if (obs_time - sat_track_last_time[obs->sat] > 15)// 如果中间断了超过 15 秒
     {
         sat_track_status[obs->sat] = 1;
         sat_track_last_time[obs->sat] = obs_time;
@@ -471,7 +471,7 @@ void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::
         {
             // if (obs->status[freq_idx_])
             if (fabs(dis_integer) > 6 * sqrt(sum_d2 / sat_track_status[obs->sat] - sum_d * sum_d / sat_track_status[obs->sat] / sat_track_status[obs->sat])) // ?
-            {
+            {// 基于历史样本尺度的鲁棒阈值检测
                 sat_track_status[obs->sat] = 1;
                 sat_track_last_time[obs->sat] = obs_time;
                 sat_track_time[obs->sat] = obs_time;
@@ -487,13 +487,13 @@ void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::
                 sum_d2 += dis_integer * dis_integer;
                 sat_track_last_time[obs->sat] = obs_time;
                 // if (last_cp_meas[obs->sat] > 10 && obs->cp[freq_idx_] * LIGHT_SPEED / freq > 10)
-                {
+                {// Hatch 滤波（码-载波平滑伪距）的核心公式
                     double last_psr = hatch_filter_meas[obs->sat];
                     hatch_filter_meas[obs->sat] = 1 / double(sat_track_status[obs->sat]) * obs->psr[freq_idx_] + double(sat_track_status[obs->sat]-1)/double(sat_track_status[obs->sat]) 
                                         * (last_psr + obs->cp[freq_idx_] * LIGHT_SPEED / freq - last_cp_meas[obs->sat]); // obs->psr[freq_idx_];
                     obs->psr_std[freq_idx_] = std::sqrt(obs->psr_std[freq_idx_] * obs->psr_std[freq_idx_] / 2 + obs->cp_std[freq_idx_] * obs->cp_std[freq_idx_] * LIGHT_SPEED / freq * LIGHT_SPEED / freq);
                     // cout << "check after:" << hatch_filter_meas[obs->sat] << ";" << obs->psr[freq_idx_] << ";" << obs->cp[freq_idx_] * LIGHT_SPEED / freq << ";" << last_cp_meas[obs->sat] << endl;
-                }
+                }// 如果几何距离按载波变化了这么多，那“上一时刻的平滑伪距”现在应该是多少，时间递增窗口平均，慢慢地把伪距的噪声平均掉，给“平滑后伪距”一个近似的噪声方差传播
                 last_cp_meas[obs->sat] = obs->cp[freq_idx_] * LIGHT_SPEED / freq;
             }
         }
@@ -502,7 +502,7 @@ void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::
     if (!ephem_from_rinex)
     {
       // if not got cooresponding ephemeris yet
-      if (sat2ephem.count(obs->sat) == 0)
+      if (sat2ephem.count(obs->sat) == 0)// from input_ephem
           continue;
       
       std::map<double, size_t> time2index = sat2time_index.at(obs->sat);
@@ -521,7 +521,7 @@ void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::
           cerr << "ephemeris not valid anymore\n";
           continue;
       }
-      best_ephem_cur = sat2ephem.at(obs->sat).at(ephem_index);
+      best_ephem_cur = sat2ephem.at(obs->sat).at(ephem_index);// best_ephem
     }
     else
     {
@@ -558,36 +558,36 @@ void GNSSAssignment::processGNSSBase(const std::vector<ObsPtr> &gnss_meas, std::
       // filter by tracking status
       LOG_IF(FATAL, freq_idx_ < 0) << "No L1 observation found.\n";
       
-      // filter by elevation angle
+      // filter by elevation angle 对当前历元的卫星观测做“几何可观性 + 角度去冗余”的筛选
       if (gnss_ready) // && !quick_it) // gnss initialization is completed, then filter the sat by elevation angle // need to be defined
       {
           Eigen::Vector3d sat_ecef;
           if (sys == SYS_GLO)
               sat_ecef = geph2pos(obs->time, std::dynamic_pointer_cast<GloEphem>(best_ephem), NULL);
           else
-              sat_ecef = eph2pos(obs->time, std::dynamic_pointer_cast<Ephem>(best_ephem), NULL);
+              sat_ecef = eph2pos(obs->time, std::dynamic_pointer_cast<Ephem>(best_ephem), NULL);// 根据星历推算卫星ECEF位置
           double azel[2] = {0, M_PI/2.0};
         //   if (fabs((ecef_pos-sat_ecef).norm() - hatch_filter_meas[obs->sat]) > 3 * 1e6)
             //   continue;
           sat_azel(ecef_pos, sat_ecef, azel); // ecef_pos should be updated for this time step // coarse value is acceptable as well TODO
         //   std::cout << "check angle:" << azel[0] << ";" << azel[1] << std::endl;
-          if (azel[1] < gnss_elevation_threshold*M_PI/180.0)
+          if (azel[1] < gnss_elevation_threshold*M_PI/180.0)// 仰角筛选
               continue;
-          int angle_id = int(azel[0] / 0.314);
+          int angle_id = int(azel[0] / 0.314);// 把 360° 的方位角分成 ~20 个扇区
           if (diff_angle[angle_id])
           {
             backup_meas.push_back(obs);
             backup_ephems.push_back(best_ephem);
             backup_psr_meas.push_back(hatch_filter_meas[obs->sat]);
-            continue;
+            continue;// 如果这个方位角扇区已经有卫星了，放入 backup（备用池）
           }
-          diff_angle[angle_id] = true;
+          diff_angle[angle_id] = true;// 如果这个扇区还没有卫星，标记该角度已被占用，当前卫星进入主观测集
       }
       psr_meas.push_back(hatch_filter_meas[obs->sat]); // obs->psr[freq_idx_]); // 
     //   obs->psr[freq_idx_] = hatch_filter_meas[obs->sat];
       valid_meas.push_back(obs);
       valid_ephems.push_back(best_ephem);
-    if (valid_meas.size() >= 15) break; // 
+    if (valid_meas.size() >= 15) break; // 在当前历元（epoch）内，最多只选取 15 颗“有效卫星”的观测参与后续定位 / 滤波 / 优化计算。
   }
   if (valid_meas.size() < 15) 
   {
@@ -605,9 +605,9 @@ void GNSSAssignment::delete_variables(bool nolidar, size_t frame_delete, int fra
 {
     if (!nolidar)
     {
-      if (frame_delete > 0)
+      if (frame_delete > 0)// 发生了删除
       {
-        if (frame_delete >= change_ext)
+        if (frame_delete >= change_ext)// 添加新的先验因子 T_R T_p
         {
             gtsam::noiseModel::Gaussian::shared_ptr updatedERNoise = gtsam::noiseModel::Gaussian::Covariance(isam.marginalCovariance(P(0))); // important
             gtsam::noiseModel::Gaussian::shared_ptr updatedEPNoise = gtsam::noiseModel::Gaussian::Covariance(isam.marginalCovariance(E(0))); // important
@@ -617,13 +617,13 @@ void GNSSAssignment::delete_variables(bool nolidar, size_t frame_delete, int fra
             gtSAMgraph.add(init_EP);
             // factor_id_frame[0].push_back(id_accumulate);
             // factor_id_frame[0].push_back(id_accumulate+1);
-            factor_id_frame[frame_num - 1 - frame_delete].push_back(id_accumulate);
+            factor_id_frame[frame_num - 1 - frame_delete].push_back(id_accumulate);// 新的先验因子与最新一帧关联
             factor_id_frame[frame_num - 1 - frame_delete].push_back(id_accumulate+1);
             id_accumulate += 2;
             change_ext = frame_num;
         }
         size_t j = 0;
-        for (; j < marg_thred; j++)
+        for (; j < marg_thred; j++)// 添加先验因子 dt ddt
         {
             // get updated noise before reset
             // gtsam::noiseModel::Gaussian::shared_ptr updatedRotNoise = gtsam::noiseModel::Gaussian::Covariance(isam.marginalCovariance(R(frame_delete+j))); // important
@@ -641,7 +641,7 @@ void GNSSAssignment::delete_variables(bool nolidar, size_t frame_delete, int fra
             // gtSAMgraph.add(init_vel);
             gtSAMgraph.add(init_dt);
             gtSAMgraph.add(init_ddt);
-            factor_id_frame[0].push_back(id_accumulate+(j)*2);
+            factor_id_frame[0].push_back(id_accumulate+(j)*2);// 新先验因子 dt ddt 与滑窗第一帧关联
             factor_id_frame[0].push_back(id_accumulate+1+(j)*2);
             // factor_id_frame[0].push_back(id_accumulate+2+(j)*4);
             // factor_id_frame[0].push_back(id_accumulate+3+(j)*4);
@@ -649,10 +649,10 @@ void GNSSAssignment::delete_variables(bool nolidar, size_t frame_delete, int fra
         // id_accumulate += (j-1) * 4;
         id_accumulate += j * 2;
       }
-      isam.update(gtSAMgraph, initialEstimate);
-      gtSAMgraph.resize(0); // will the initialEstimate change?
-      initialEstimate.clear();
-      isam.update(gtSAMgraph, initialEstimate, delete_factor);   
+      isam.update(gtSAMgraph, initialEstimate);// 传递给 iSAM2 优化器
+      gtSAMgraph.resize(0); // will the initialEstimate change? // // 清空当前因子图
+      initialEstimate.clear();// // 清空初始估计，新的估计会从优化器中得到
+      isam.update(gtSAMgraph, initialEstimate, delete_factor);   // 删除一些不再需要的因子再次优化
     }
     else
     {

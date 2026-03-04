@@ -43,7 +43,7 @@ gnss:
     ephem_file_name: "BRDM00DLR_S_20221870000_01D_MN.rnx"
     obs_from_rinex: false # true: read gnss obs (e.g., pseudo range, doppler, carrier-phase) from rinex. false: get obs from rosbag
     pvt_is_gt: false # true: the rtk (ground truth) is solved online and saved in /ublox_driver/receiver_pvt topic. false: read rtk from local file  
-    gt_file_name: "tree3x.txt"
+    gt_file_name: "switch2_rawcut.txt"
     gt_file_type: 3                    # 1: livox, 2: urban, 3: m2dgr
     outlier_rejection: true # true: use robust function for gnss factors
     psr_dopp_weight: 1 # 10 1
